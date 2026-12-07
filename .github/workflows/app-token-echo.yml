@@ -1,0 +1,21 @@
+# Runs when the test/app-token branch is pushed. If the GitHub App's push
+# starts this, the app token can trigger other workflows.
+name: App token echo
+
+on:
+  push:
+    branches:
+      - test/app-token
+
+permissions:
+  contents: read
+
+jobs:
+  echo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say who pushed
+        run: |
+          echo "Started by a push from: ${{ github.actor }}"
+          echo "Commit: ${{ github.sha }}"
