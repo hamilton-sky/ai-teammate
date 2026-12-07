@@ -37,8 +37,12 @@ on:
         type: number
         default: 90
     secrets:
+      # Give one of these two. CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`)
+      # uses your Claude subscription; ANTHROPIC_API_KEY is billed per use.
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
       ANTHROPIC_API_KEY:
-        required: true
+        required: false
       TEAMMATE_APP_PRIVATE_KEY:
         required: true
     outputs:
@@ -70,6 +74,9 @@ jobs:
       MODE: ${{ inputs.mode }}
     steps:
       - name: Check the inputs
+        env:
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
           if ! [[ "$FEATURE" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
             echo "::error::feature must be lowercase letters, digits and dashes (max 40), got: $FEATURE"
@@ -79,6 +86,10 @@ jobs:
             feature|small|careful|fix) ;;
             *) echo "::error::mode must be feature, small, careful or fix, got: $MODE"; exit 1 ;;
           esac
+          if [ "$HAS_OAUTH" != "true" ] && [ "$HAS_API_KEY" != "true" ]; then
+            echo "::error::Add the secret CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY) to this repo"
+            exit 1
+          fi
           if [ -z "${BRIEF// /}" ]; then
             echo "::error::brief is empty"
             exit 1
@@ -179,7 +190,9 @@ jobs:
         id: claude
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The subscription token wins when both are set.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ steps.app.outputs.token }}
           prompt: ${{ steps.prompt.outputs.prompt }}
           plugin_marketplaces: https://github.com/hamilton-sky/feature-flow.git

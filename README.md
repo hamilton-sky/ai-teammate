@@ -21,7 +21,10 @@ tests and runners; it only adds a caller workflow and a short config.
 
 1. Install the GitHub App `hamilton-teammate` on the repo.
 2. In the repo's Settings -> Secrets and variables -> Actions, add:
-   - secret `ANTHROPIC_API_KEY`
+   - secret `CLAUDE_CODE_OAUTH_TOKEN`: on your computer run `claude setup-token`
+     and paste what it prints. Runs then use your Claude subscription and count
+     against its usage limits. (A pay-per-use `ANTHROPIC_API_KEY` secret also
+     works instead.)
    - secret `TEAMMATE_APP_PRIVATE_KEY`
    - variable `TEAMMATE_APP_ID`
 3. Copy these files into the repo and edit them:

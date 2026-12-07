@@ -6,7 +6,8 @@
 #     event of type "teammate-start" with a payload of feature, brief and mode
 #
 # Your repo needs:
-#   - secret ANTHROPIC_API_KEY
+#   - secret CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`; uses your
+#     Claude subscription) or, instead, secret ANTHROPIC_API_KEY (pay per use)
 #   - secret TEAMMATE_APP_PRIVATE_KEY (the GitHub App's private key)
 #   - variable TEAMMATE_APP_ID (the GitHub App's ID)
 #   - the GitHub App installed on this repo
@@ -44,5 +45,6 @@ jobs:
       mode: ${{ inputs.mode || github.event.client_payload.mode || 'feature' }}
       app-id: ${{ vars.TEAMMATE_APP_ID }}
     secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       TEAMMATE_APP_PRIVATE_KEY: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
