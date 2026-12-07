@@ -1,5 +1,5 @@
 # Copy this file into your repo as .github/ai-teammate.yml and edit it.
-# The teammate reads it on every run. It never reads inside your workflows.
+# Optional. The teammate reads it on every run; it never reads inside your workflows.
 
 # Runs on the teammate's runner before feature-flow starts, so the quick
 # checks in commands.md can run (install dependencies here).
