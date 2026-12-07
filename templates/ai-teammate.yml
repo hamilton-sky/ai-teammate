@@ -11,7 +11,11 @@ commands: .github/ai-teammate/commands.md
 # Optional: the Claude model for the teammate. Leave out for the default.
 # model: claude-sonnet-5-5
 
-# Coming in the next step: the names of your workflows that must be green
-# before the teammate marks the PR ready.
+# The names of your workflows (the `name:` at the top of each workflow file)
+# that must finish green on the teammate's commit. Leave out to wait for
+# every workflow that runs on it.
 # checks:
 #   - CI
+
+# How long to wait for those workflows, in minutes (default 60).
+# wait-minutes: 60

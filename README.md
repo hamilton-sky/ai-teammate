@@ -16,7 +16,8 @@ build, tests and runners.
 ## Status
 
 - Done: start a feature from the Actions tab or by `repository_dispatch`, build it, open a draft PR in the target repo.
-- Next: wait for the target's workflows; on red, feed the failing logs back to feature-flow; on green, mark the PR ready.
+- Done: wait for the target's own workflows on that commit and post one summary comment on the PR (`checks` and `wait-minutes` in `.github/ai-teammate.yml`).
+- Next: on red, feed the failing logs back to feature-flow; on green, mark the PR ready.
 
 ## One-time setup (in this repo)
 
