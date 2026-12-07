@@ -1,0 +1,17 @@
+# Copy this file into your repo as .github/ai-teammate.yml and edit it.
+# Optional. The teammate reads it on every run; it never reads inside your workflows.
+
+# Runs on the teammate's runner before feature-flow starts, so the quick
+# checks in commands.md can run (install dependencies here).
+setup: npm ci
+
+# Your approved quick checks for every feature (see templates/commands.md).
+commands: .github/ai-teammate/commands.md
+
+# Optional: the Claude model for the teammate. Leave out for the default.
+# model: claude-sonnet-5-5
+
+# Coming in the next step: the names of your workflows that must be green
+# before the teammate marks the PR ready.
+# checks:
+#   - CI
