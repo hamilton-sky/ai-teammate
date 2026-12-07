@@ -27,6 +27,13 @@ commands: .github/ai-teammate/commands.md
 # checks:
 #   - CI
 
+# Workflows that only run on demand (they have a workflow_dispatch trigger,
+# for example a slow Windows or e2e suite). The teammate starts them on its
+# branch after every push and waits for them too. Needs the GitHub App to
+# have the "Actions: Read and write" permission.
+# dispatch:
+#   - Windows tests
+
 # How long to wait for them, in minutes, per round (default 60).
 # wait-minutes: 60
 

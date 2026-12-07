@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# teammate-run <Name>
+#
+# Runs one check from the target repo's commands.md on every machine its
+# "<Name> on <os>:" lines name, side by side, and passes only if all pass.
+# feature-flow calls it as a plain command, for example:
+#
+#   Test: `teammate-run Test`
+#   Test on linux: `npm test`
+#   Test on windows: `npm run test:win`
+#   Setup on windows: `npm ci`
+#
+# A line for the teammate's own kind of machine runs right here, with no new
+# machine. The others go to ai-teammate's "Remote check" workflow: the current
+# commit is pushed to the branch ai-run/<feature> of the target, one run is
+# started per machine, and this waits for all of them.
+#
+# Reads (set by teammate-loop.sh): TEAMMATE_COMMANDS (a copy of commands.md
+# taken when the run started, so a builder cannot change the checks),
+# TEAMMATE_STATE (folder with the token files), TEAMMATE_TARGET, TEAMMATE_REPO,
+# TEAMMATE_FEATURE, TEAMMATE_SELF (owner/ai-teammate), TEAMMATE_REF (its branch),
+# TEAMMATE_WAIT_MINUTES.
+set -uo pipefail
+
+name=${1:-}
+if [ -z "$name" ]; then echo "usage: teammate-run <Name>" >&2; exit 2; fi
+[[ "$name" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || { echo "teammate-run: bad check name: $name" >&2; exit 2; }
+
+file=${TEAMMATE_COMMANDS:?}
+state=${TEAMMATE_STATE:?}
+
+# "<key> on <os>: `cmd`" -> cmd (backticks removed), or nothing.
+line_for() {
+  local key=$1 os=$2
+  grep -E "^${key} on ${os}:" "$file" | head -1 | sed -E "s/^${key} on ${os}:[[:space:]]*//; s/\`//g; s/$(printf '\r')\$//"
+}
+oses=$(grep -oE "^${name} on (linux|windows|macos):" "$file" | sed -E "s/^${name} on //; s/:$//" | sort -u)
+if [ -z "$oses" ]; then
+  echo "teammate-run: commands.md has no \"$name on linux|windows|macos:\" lines" >&2
+  exit 2
+fi
+
+case "${RUNNER_OS:-Linux}" in
+  Linux) here=linux ;; Windows) here=windows ;; macOS) here=macos ;; *) here=linux ;;
+esac
+
+status=0
+remote=()
+for os in $oses; do
+  if [ "$os" = "$here" ]; then continue; fi
+  remote+=("$os")
+done
+
+# ---- remote machines: start them first, so they run while the local one does
+# (plain arrays, no associative ones: macOS ships an old bash)
+req_os=(); req_id=(); req_done=()
+if [ ${#remote[@]} -gt 0 ]; then
+  token=$(cat "$state/target-token")
+  gh_token=$(cat "$state/self-token")
+  sha=$(git rev-parse HEAD)
+  branch="ai-run/${TEAMMATE_FEATURE:?}"
+  # The commit must exist on GitHub for another machine to check it out.
+  git push -q --force "https://x-access-token:${token}@github.com/${TEAMMATE_TARGET:?}.git" "HEAD:refs/heads/$branch" \
+    || { echo "teammate-run: could not push $sha to $branch" >&2; exit 1; }
+  stamp=$(date +%s)-$$
+  for os in "${remote[@]}"; do
+    request="$name-$os-$stamp"
+    if GH_TOKEN=$gh_token gh api -X POST "repos/${TEAMMATE_SELF:?}/actions/workflows/remote-check.yml/dispatches" \
+      -f "ref=${TEAMMATE_REF:?}" \
+      -f "inputs[repo]=${TEAMMATE_REPO:?}" -f "inputs[sha]=$sha" -f "inputs[os]=$os" -f "inputs[name]=$name" \
+      -f "inputs[setup]=$(line_for Setup "$os")" -f "inputs[command]=$(line_for "$name" "$os")" \
+      -f "inputs[request]=$request" --silent; then
+      req_os+=("$os"); req_id+=("$request"); req_done+=(0)
+      echo "teammate-run: $name on $os started on a new machine"
+    else
+      echo "teammate-run: could not start $name on $os" >&2; status=1
+    fi
+  done
+fi
+
+# ---- this machine (its Setup line runs once per teammate run)
+for os in $oses; do
+  [ "$os" = "$here" ] || continue
+  setup=$(line_for Setup "$os")
+  cmd=$(line_for "$name" "$os")
+  if [ -n "$setup" ] && [ ! -f "$state/setup-done-$os" ]; then
+    echo "teammate-run: Setup on $os (this machine): $setup"
+    bash -c "$setup" && touch "$state/setup-done-$os" || { echo "teammate-run: Setup on $os FAILED"; status=1; continue; }
+  fi
+  echo "teammate-run: $name on $os (this machine): $cmd"
+  bash -c "$cmd" || { echo "teammate-run: $name on $os FAILED"; status=1; }
+done
+
+# ---- wait for the remote machines
+pending=${#req_id[@]}
+deadline=$(( $(date +%s) + ${TEAMMATE_WAIT_MINUTES:-60} * 60 ))
+while [ "$pending" -gt 0 ]; do
+  sleep 20
+  gh_token=$(cat "$state/self-token")
+  for i in "${!req_id[@]}"; do
+    [ "${req_done[$i]}" = 0 ] || continue
+    os=${req_os[$i]}
+    run=$(GH_TOKEN=$gh_token gh api "repos/$TEAMMATE_SELF/actions/workflows/remote-check.yml/runs?event=workflow_dispatch&per_page=50" \
+      --jq ".workflow_runs[] | select(.display_title == \"remote-check ${req_id[$i]}\") | [.id, .status, (.conclusion // \"\")] | @tsv" | head -1)
+    [ -n "$run" ] || continue
+    IFS=$'\t' read -r id st concl <<<"$run"
+    [ "$st" = completed ] || continue
+    req_done[$i]=1; pending=$((pending - 1))
+    if [ "$concl" = success ]; then
+      echo "teammate-run: $name on $os passed"
+    else
+      status=1
+      echo "teammate-run: $name on $os FAILED ($concl). End of its log:"
+      GH_TOKEN=$gh_token gh run view "$id" -R "$TEAMMATE_SELF" --log-failed 2>/dev/null | tail -n 150
+    fi
+  done
+  if [ "$pending" -gt 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then
+    for i in "${!req_id[@]}"; do
+      [ "${req_done[$i]}" = 1 ] || echo "teammate-run: $name on ${req_os[$i]} did not finish in ${TEAMMATE_WAIT_MINUTES:-60} minutes"
+    done
+    status=1
+    break
+  fi
+done
+
+exit $status

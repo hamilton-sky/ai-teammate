@@ -27,6 +27,14 @@ build, tests and runners.
    feature-flow's fix mode, the fix is pushed, and step 3 repeats, up to
    `fix-rounds` times. Then it hands over to you, with the PR left as a draft.
 
+**Which machines.** `.github/ai-teammate/commands.md` says where each check
+runs. `Runs on: linux|windows|macos` picks the teammate's own machine (default
+linux). A plain command runs there. A check written as `teammate-run <Name>`
+runs on every machine named in its `<Name> on <os>:` lines, side by side
+(optional `Setup on <os>:` first), through this repo's **Remote check**
+workflow. feature-flow itself is unchanged: it only sees whether the command
+passed. See `templates/commands.md`.
+
 With `wait-for-ci: false` the run stops after step 2: a clean build is marked
 ready and the target's CI reports on the PR by itself.
 

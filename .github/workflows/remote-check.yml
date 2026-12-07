@@ -1,0 +1,101 @@
+# Runs one check from a target repo's commands.md on one kind of machine.
+#
+# Started by `teammate-run` (scripts/teammate-run) during a teammate run, one
+# dispatch per "<Name> on <os>:" line, so the machines run side by side.
+# It checks out the target at the exact commit, runs the optional
+# "Setup on <os>:" command, then the check's command. Pass or fail is the
+# job's own result; teammate-run reads it, and the failing log on red.
+name: Remote check
+
+run-name: "remote-check ${{ inputs.request }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Target repo name (same owner)"
+        required: true
+        type: string
+      sha:
+        description: "Commit to check"
+        required: true
+        type: string
+      os:
+        description: "linux, windows or macos"
+        required: true
+        type: string
+      name:
+        description: "Which check (Build, Lint, Test, ...)"
+        required: true
+        type: string
+      setup:
+        description: "Setup command for this machine (may be empty)"
+        required: false
+        type: string
+        default: ""
+      command:
+        description: "The check's command for this machine"
+        required: true
+        type: string
+      request:
+        description: "Id teammate-run uses to find this run"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          OS: ${{ inputs.os }}
+        run: |
+          case "$OS" in
+            linux)   echo "runner=ubuntu-latest" >> "$GITHUB_OUTPUT" ;;
+            windows) echo "runner=windows-latest" >> "$GITHUB_OUTPUT" ;;
+            macos)   echo "runner=macos-latest" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::os must be linux, windows or macos; got: $OS"; exit 1 ;;
+          esac
+
+  check:
+    needs: pick
+    name: ${{ inputs.name }} on ${{ inputs.os }}
+    runs-on: ${{ needs.pick.outputs.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get a GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.TEAMMATE_APP_ID || '6095347' }}
+          private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repo }}
+
+      - name: Check out ${{ inputs.repo }} at ${{ inputs.sha }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+
+      - name: Setup
+        if: inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup }}
+        run: bash -eo pipefail -c "$SETUP"
+
+      - name: ${{ inputs.name }}
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: bash -eo pipefail -c "$COMMAND"

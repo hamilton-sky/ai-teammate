@@ -51,14 +51,74 @@ on:
 
 permissions:
   contents: read
+  # teammate-run starts "Remote check" runs in this repo for other machines.
+  actions: write
 
 concurrency:
   group: ai-teammate-${{ inputs.repo || github.event.client_payload.repo }}-${{ inputs.feature || github.event.client_payload.feature }}
   cancel-in-progress: false
 
 jobs:
-  agent:
+  # Reads the "Runs on:" line of the target's .github/ai-teammate/commands.md, so the agent
+  # job runs on the kind of machine the target's commands.md needs.
+  prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs-on: ${{ steps.runner.outputs.runs-on }}
+    env:
+      REPO_IN: ${{ inputs.repo || github.event.client_payload.repo }}
+      BASE_IN: ${{ inputs.base || github.event.client_payload.base }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - name: Check the repo name
+        id: repo
+        run: |
+          name="${REPO_IN#"$OWNER/"}"
+          [[ "$name" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::repo must be a repo of $OWNER, like baatra; got: $REPO_IN"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Get a GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.TEAMMATE_APP_ID || '6095347' }}
+          private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repo.outputs.name }}
+
+      - name: Pick the runner
+        id: runner
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TARGET: ${{ github.repository_owner }}/${{ steps.repo.outputs.name }}
+        run: |
+          # The "Runs on:" line of the target's .github/ai-teammate/commands.md
+          # picks the teammate's own machine: linux (default), windows or macos.
+          ref="$BASE_IN"
+          [ -n "$ref" ] || ref=$(gh api "repos/$TARGET" --jq .default_branch)
+          os=linux
+          if gh api "repos/$TARGET/contents/.github/ai-teammate/commands.md?ref=$ref" \
+               -H "Accept: application/vnd.github.raw" > commands.md 2>/dev/null; then
+            line=$(grep -E '^Runs on:' commands.md | head -1 | sed -E 's/^Runs on:[[:space:]]*//; s/`//g; s/[[:space:]]*$//' | tr 'A-Z' 'a-z')
+            [ -z "$line" ] || os=$line
+          fi
+          case "$os" in
+            linux)   runner=ubuntu-latest ;;
+            windows) runner=windows-latest ;;
+            macos)   runner=macos-latest ;;
+            *) echo "::error::\"Runs on: $os\" in $TARGET/.github/ai-teammate/commands.md is not supported. Use linux, windows or macos."; exit 1 ;;
+          esac
+          echo "The teammate runs on $os ($runner)"
+          echo "runs-on=$runner" >> "$GITHUB_OUTPUT"
+
+  agent:
+    needs: prepare
+    runs-on: ${{ needs.prepare.outputs.runs-on }}
+    defaults:
+      run:
+        # Git Bash on Windows, so the same scripts run everywhere.
+        shell: bash
     # Build, CI and fix rounds all happen in this one job.
     timeout-minutes: 300
     outputs:
@@ -148,7 +208,7 @@ jobs:
         run: |
           # Move the teammate's scripts out of the target's tree.
           mkdir -p "$RUNNER_TEMP/ai-teammate"
-          cp .ai-teammate-tools/scripts/teammate-loop.sh "$RUNNER_TEMP/ai-teammate/"
+          cp .ai-teammate-tools/scripts/teammate-loop.sh .ai-teammate-tools/scripts/teammate-run "$RUNNER_TEMP/ai-teammate/"
           rm -rf .ai-teammate-tools
           git checkout -B "$BRANCH"
           user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
@@ -159,17 +219,22 @@ jobs:
         id: config
         run: |
           file=.github/ai-teammate.yml
-          setup=""; model=""; commands=""; checks="[]"; wait=60; rounds=2; ci=true
+          setup=""; model=""; commands=""; checks="[]"; dispatch="[]"; wait=60; rounds=2; ci=true
           if [ -f "$file" ]; then
             setup=$(yq -r '.setup // ""' "$file")
             model=$(yq -r '.model // ""' "$file")
             commands=$(yq -r '.commands // ""' "$file")
             checks=$(yq -o=json -I=0 '.checks // []' "$file")
+            dispatch=$(yq -o=json -I=0 '.dispatch // []' "$file")
             wait=$(yq -r '.["wait-minutes"] // 60' "$file")
             rounds=$(yq -r '.["fix-rounds"] // 2' "$file")
             ci=$(yq -r '.["wait-for-ci"] // true' "$file")
           else
             echo "::notice::$file not found in the target; using defaults"
+          fi
+          # commands.md by convention, when the config names none.
+          if [ -z "$commands" ] && [ -f .github/ai-teammate/commands.md ]; then
+            commands=.github/ai-teammate/commands.md
           fi
           fail() { echo "::error::$1"; exit 1; }
           [[ "$wait" =~ ^[0-9]{1,3}$ ]] || fail "wait-minutes must be a number"
@@ -181,6 +246,7 @@ jobs:
             echo "model=$model"
             echo "commands=$commands"
             echo "checks=$checks"
+            echo "dispatch=$dispatch"
             echo "wait-minutes=$wait"
             echo "fix-rounds=$rounds"
             echo "wait-for-ci=$ci"
@@ -191,6 +257,19 @@ jobs:
         env:
           SETUP: ${{ steps.config.outputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
+
+      - name: Check the runner has the tools the teammate needs
+        env:
+          RUNNER_LABEL: ${{ needs.prepare.outputs.runs-on }}
+        run: |
+          missing=""
+          for t in git gh jq yq openssl curl node npm python3; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::The runner $RUNNER_LABEL is missing:$missing. Add them in setup: in .github/ai-teammate.yml, or change "Runs on:" in commands.md."
+            exit 1
+          fi
 
       - name: Install Claude Code and feature-flow
         run: |
@@ -217,10 +296,15 @@ jobs:
           WAIT_MINUTES: ${{ steps.config.outputs.wait-minutes }}
           FIX_ROUNDS: ${{ steps.config.outputs.fix-rounds }}
           WAIT_FOR_CI: ${{ steps.config.outputs.wait-for-ci }}
+          DISPATCH: ${{ steps.config.outputs.dispatch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SELF_TOKEN: ${{ github.token }}
+          SELF_REPO: ${{ github.repository }}
+          SELF_REF: ${{ github.ref_name }}
         run: |
           export DIR="$RUNNER_TEMP/ai-teammate"
           # The brief lives outside the repo, so the working tree stays clean
           # (feature-flow stops on a dirty tree).
           printf '%s\n' "$BRIEF" > "$DIR/brief.md"
+          export TOOLS="$DIR"
           bash "$DIR/teammate-loop.sh"
