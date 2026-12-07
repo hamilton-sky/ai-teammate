@@ -15,6 +15,8 @@
 #   TARGET OWNER REPO_NAME FEATURE MODE BRANCH BASE DIR RUN_URL
 #   COMMANDS MODEL CHECKS DISPATCH (JSON lists) WAIT_MINUTES FIX_ROUNDS WAIT_FOR_CI
 #   APP_ID APP_PRIVATE_KEY   (to mint fresh one-hour tokens as needed)
+#   SELF_TOKEN SELF_REPO SELF_REF TOOLS  (ai-teammate's own token, repo, branch,
+#                                         and the folder with teammate-run)
 #   CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY
 set -euo pipefail
 
@@ -61,7 +63,8 @@ claude_run() {
   local prompt_file=$1 label=$2 out="$DIR/claude-$2.json"
   log "Claude: $label"
   set +e
-  env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+  env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u SELF_TOKEN \
+    PATH="$DIR/bin:$PATH" \
     claude -p "$(cat "$prompt_file")" \
       --permission-mode auto \
       --max-turns 300 \
@@ -86,7 +89,7 @@ Rules:
 - Never skip, delete or weaken a test or a check to make it pass.
 EOF
   if [ -n "$COMMANDS" ]; then
-    echo "- This repo's approved check commands are in $COMMANDS. Use them as the plan's commands.md instead of guessing commands from CI files."
+    echo "- This repo's approved check commands are in $COMMANDS. Copy that file exactly, every line, as the plan's commands.md instead of guessing commands from CI files. Lines like \"Test: teammate-run Test\" run the check on other machines (teammate-run is on PATH); lines like \"Test on windows:\" and \"Runs on:\" are read by teammate-run and must stay as they are."
   fi
 }
 
@@ -257,6 +260,29 @@ collect_failures() {
 
 # ---------------------------------------------------------------- the loop
 ensure_token   # fail early if the app cannot reach the target
+
+# ---- teammate-run: lets feature-flow's checks run on other machines.
+# It needs short-lived tokens while Claude runs, so a background loop keeps
+# fresh ones in files only this run's processes use.
+STATE="$DIR/state"; mkdir -p "$STATE" "$DIR/bin"; chmod 700 "$STATE"
+write_tokens() { ( umask 077; printf '%s' "$TOKEN" > "$STATE/target-token"; printf '%s' "$SELF_TOKEN" > "$STATE/self-token" ); }
+write_tokens
+( while sleep 1200; do TOKEN_AT=0; ensure_token >/dev/null; write_tokens; done ) &
+REFRESHER=$!
+cp "$TOOLS/teammate-run" "$DIR/bin/teammate-run"; chmod +x "$DIR/bin/teammate-run"
+# On Windows feature-flow runs commands with cmd.exe, which needs a .cmd shim.
+printf '@bash "%%~dp0teammate-run" %%*\r\n' > "$DIR/bin/teammate-run.cmd"
+if [ -f .github/ai-teammate/commands.md ]; then cp .github/ai-teammate/commands.md "$DIR/commands.md"; fi
+export TEAMMATE_COMMANDS="$DIR/commands.md" TEAMMATE_STATE="$STATE" TEAMMATE_TARGET="$TARGET" \
+  TEAMMATE_REPO="$REPO_NAME" TEAMMATE_FEATURE="$FEATURE" TEAMMATE_SELF="$SELF_REPO" \
+  TEAMMATE_REF="$SELF_REF" TEAMMATE_WAIT_MINUTES="$WAIT_MINUTES"
+cleanup() {
+  kill "$REFRESHER" 2>/dev/null || true
+  ensure_token
+  # The scratch branch teammate-run pushes for other machines.
+  gha -X DELETE "repos/$TARGET/git/refs/heads/ai-run/$FEATURE" --silent 2>/dev/null || true
+}
+trap cleanup EXIT
 build_prompt
 BUILD_OK=true
 claude_run "$DIR/prompt-build.md" build || { BUILD_OK=false; echo "::warning::feature-flow's build run ended with an error; pushing what it committed"; }
