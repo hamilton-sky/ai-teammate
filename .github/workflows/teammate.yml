@@ -57,8 +57,66 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  agent:
+  # Reads `runs-on` from the target's .github/ai-teammate.yml, so the agent
+  # job runs on the kind of machine the target's commands.md needs.
+  prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs-on: ${{ steps.runner.outputs.runs-on }}
+    env:
+      REPO_IN: ${{ inputs.repo || github.event.client_payload.repo }}
+      BASE_IN: ${{ inputs.base || github.event.client_payload.base }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - name: Check the repo name
+        id: repo
+        run: |
+          name="${REPO_IN#"$OWNER/"}"
+          [[ "$name" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::repo must be a repo of $OWNER, like baatra; got: $REPO_IN"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Get a GitHub App token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.TEAMMATE_APP_ID || '6095347' }}
+          private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repo.outputs.name }}
+
+      - name: Pick the runner
+        id: runner
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TARGET: ${{ github.repository_owner }}/${{ steps.repo.outputs.name }}
+        run: |
+          ref="$BASE_IN"
+          [ -n "$ref" ] || ref=$(gh api "repos/$TARGET" --jq .default_branch)
+          runner=ubuntu-latest
+          if gh api "repos/$TARGET/contents/.github/ai-teammate.yml?ref=$ref" \
+               -H "Accept: application/vnd.github.raw" > config.yml 2>/dev/null; then
+            runner=$(yq -r '.["runs-on"] // "ubuntu-latest"' config.yml)
+          fi
+          # GitHub-hosted runners only. Self-hosted runners are left out on
+          # purpose: ai-teammate is a public repo.
+          case "$runner" in
+            ubuntu-latest|ubuntu-24.04|ubuntu-22.04|ubuntu-24.04-arm|ubuntu-22.04-arm|\
+            windows-latest|windows-2025|windows-2022|macos-latest|macos-15|macos-14) ;;
+            *)
+              echo "::error::runs-on \"$runner\" in $TARGET/.github/ai-teammate.yml is not supported. Use a GitHub-hosted runner: ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, windows-latest, windows-2025, windows-2022, macos-latest, macos-15 or macos-14."
+              exit 1 ;;
+          esac
+          echo "Runner: $runner"
+          echo "runs-on=$runner" >> "$GITHUB_OUTPUT"
+
+  agent:
+    needs: prepare
+    runs-on: ${{ needs.prepare.outputs.runs-on }}
+    defaults:
+      run:
+        # Git Bash on Windows, so the same scripts run everywhere.
+        shell: bash
     # Build, CI and fix rounds all happen in this one job.
     timeout-minutes: 300
     outputs:
@@ -191,6 +249,19 @@ jobs:
         env:
           SETUP: ${{ steps.config.outputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
+
+      - name: Check the runner has the tools the teammate needs
+        env:
+          RUNNER_LABEL: ${{ needs.prepare.outputs.runs-on }}
+        run: |
+          missing=""
+          for t in git gh jq yq openssl curl node npm python3; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::The runner $RUNNER_LABEL is missing:$missing. Add them in setup: in .github/ai-teammate.yml, or pick another runs-on."
+            exit 1
+          fi
 
       - name: Install Claude Code and feature-flow
         run: |

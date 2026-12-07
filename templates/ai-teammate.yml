@@ -1,6 +1,13 @@
 # Copy this file into your repo as .github/ai-teammate.yml and edit it.
 # Optional. The teammate reads it on every run; it never reads inside your workflows.
 
+# The machine the teammate runs on, so commands.md and setup work there.
+# GitHub-hosted runners only: ubuntu-latest (default), ubuntu-24.04,
+# ubuntu-22.04, ubuntu-24.04-arm, windows-latest, windows-2025, windows-2022,
+# macos-latest, macos-15, macos-14. On Windows, setup and commands run in
+# Git Bash.
+# runs-on: ubuntu-latest
+
 # Runs on the teammate's runner before feature-flow starts, so the quick
 # checks in commands.md can run (install dependencies here).
 setup: npm ci
