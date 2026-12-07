@@ -13,10 +13,22 @@ request.
 The teammate knows nothing about the target's stack. The target keeps its own
 build, tests and runners.
 
-## Status
+## How one run goes
 
-- Done: start a feature from the Actions tab or by `repository_dispatch`, build it, open a draft PR in the target repo.
-- Next: wait for the target's workflows; on red, feed the failing logs back to feature-flow; on green, mark the PR ready.
+1. **Build.** feature-flow plans the feature as small tickets and builds them
+   one by one. After every ticket it runs the target's quick checks
+   (`commands.md`: lint, build, unit tests) and sends the ticket back to its
+   builder until they pass. All of this happens inside the run, before any push.
+2. **Push.** The branch `ai/<feature>` goes to the target and a draft PR opens.
+3. **Full CI** (if `wait-for-ci` is on, the default). The run waits for the
+   target's own workflows on that commit (up to `wait-minutes`) and comments
+   the results on the PR.
+4. **Green:** the PR is marked ready for review. **Red:** the failing logs go to
+   feature-flow's fix mode, the fix is pushed, and step 3 repeats, up to
+   `fix-rounds` times. Then it hands over to you, with the PR left as a draft.
+
+With `wait-for-ci: false` the run stops after step 2: a clean build is marked
+ready and the target's CI reports on the PR by itself.
 
 ## One-time setup (in this repo)
 

@@ -11,7 +11,24 @@ commands: .github/ai-teammate/commands.md
 # Optional: the Claude model for the teammate. Leave out for the default.
 # model: claude-sonnet-5-5
 
-# Coming in the next step: the names of your workflows that must be green
-# before the teammate marks the PR ready.
+# Two levels of checks:
+#  - quick: commands.md, run by feature-flow after every ticket, inside the
+#    teammate's run. Failures are fixed right there, before anything is pushed.
+#  - full: your own workflows, after the push. With wait-for-ci, the teammate
+#    waits for them and, on red, runs fix rounds with the failing logs.
+
+# Wait for your workflows after the push (default true). Set false when your
+# CI is slow: the PR is marked ready once the quick checks pass, and your CI
+# reports on the PR by itself.
+# wait-for-ci: true
+
+# The names of your workflows (the `name:` at the top of each workflow file)
+# that must finish green. Leave out to wait for every workflow on the commit.
 # checks:
 #   - CI
+
+# How long to wait for them, in minutes, per round (default 60).
+# wait-minutes: 60
+
+# How many times to try fixing red CI before handing over to you (0-5, default 2).
+# fix-rounds: 2
