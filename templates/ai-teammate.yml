@@ -5,7 +5,9 @@
 # GitHub-hosted runners only: ubuntu-latest (default), ubuntu-24.04,
 # ubuntu-22.04, ubuntu-24.04-arm, windows-latest, windows-2025, windows-2022,
 # macos-latest, macos-15, macos-14. On Windows, setup and commands run in
-# Git Bash.
+# Git Bash. This is where the code is written and the quick checks run; tests
+# that need other systems belong in your CI (a matrix over Linux and Windows),
+# and the teammate fixes failures from any of them.
 # runs-on: ubuntu-latest
 
 # Runs on the teammate's runner before feature-flow starts, so the quick
@@ -33,6 +35,13 @@ commands: .github/ai-teammate/commands.md
 # that must finish green. Leave out to wait for every workflow on the commit.
 # checks:
 #   - CI
+
+# Workflows that only run on demand (they have a workflow_dispatch trigger,
+# for example a slow Windows or e2e suite). The teammate starts them on its
+# branch after every push and waits for them too. Needs the GitHub App to
+# have the "Actions: Read and write" permission.
+# dispatch:
+#   - Windows tests
 
 # How long to wait for them, in minutes, per round (default 60).
 # wait-minutes: 60

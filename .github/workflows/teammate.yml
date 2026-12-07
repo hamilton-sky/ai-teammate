@@ -217,12 +217,13 @@ jobs:
         id: config
         run: |
           file=.github/ai-teammate.yml
-          setup=""; model=""; commands=""; checks="[]"; wait=60; rounds=2; ci=true
+          setup=""; model=""; commands=""; checks="[]"; dispatch="[]"; wait=60; rounds=2; ci=true
           if [ -f "$file" ]; then
             setup=$(yq -r '.setup // ""' "$file")
             model=$(yq -r '.model // ""' "$file")
             commands=$(yq -r '.commands // ""' "$file")
             checks=$(yq -o=json -I=0 '.checks // []' "$file")
+            dispatch=$(yq -o=json -I=0 '.dispatch // []' "$file")
             wait=$(yq -r '.["wait-minutes"] // 60' "$file")
             rounds=$(yq -r '.["fix-rounds"] // 2' "$file")
             ci=$(yq -r '.["wait-for-ci"] // true' "$file")
@@ -239,6 +240,7 @@ jobs:
             echo "model=$model"
             echo "commands=$commands"
             echo "checks=$checks"
+            echo "dispatch=$dispatch"
             echo "wait-minutes=$wait"
             echo "fix-rounds=$rounds"
             echo "wait-for-ci=$ci"
@@ -288,6 +290,7 @@ jobs:
           WAIT_MINUTES: ${{ steps.config.outputs.wait-minutes }}
           FIX_ROUNDS: ${{ steps.config.outputs.fix-rounds }}
           WAIT_FOR_CI: ${{ steps.config.outputs.wait-for-ci }}
+          DISPATCH: ${{ steps.config.outputs.dispatch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           export DIR="$RUNNER_TEMP/ai-teammate"

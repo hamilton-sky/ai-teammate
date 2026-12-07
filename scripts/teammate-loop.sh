@@ -13,7 +13,7 @@
 #
 # Environment (set by the workflow):
 #   TARGET OWNER REPO_NAME FEATURE MODE BRANCH BASE DIR RUN_URL
-#   COMMANDS MODEL CHECKS (JSON list) WAIT_MINUTES FIX_ROUNDS WAIT_FOR_CI
+#   COMMANDS MODEL CHECKS DISPATCH (JSON lists) WAIT_MINUTES FIX_ROUNDS WAIT_FOR_CI
 #   APP_ID APP_PRIVATE_KEY   (to mint fresh one-hour tokens as needed)
 #   CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY
 set -euo pipefail
@@ -127,6 +127,28 @@ push() {
   ensure_token
   git push "https://x-access-token:$TOKEN@github.com/$TARGET.git" "HEAD:refs/heads/$BRANCH"
   LAST_PUSHED=$(git rev-parse HEAD)
+  dispatch_workflows
+}
+
+# Workflows that only run on demand (listed under dispatch:) do not start on a
+# push, so start them on the branch. They need a workflow_dispatch trigger,
+# and the app needs the Actions: write permission.
+dispatch_workflows() {
+  local name id
+  [ "$(jq length <<<"${DISPATCH:-[]}")" -gt 0 ] || return 0
+  ensure_token
+  while IFS= read -r name; do
+    id=$(gha "repos/$TARGET/actions/workflows?per_page=100" --jq ".workflows[] | select(.name == \"$name\") | .id" | head -1)
+    if [ -z "$id" ]; then
+      echo "::warning::dispatch: no workflow named \"$name\" in $TARGET"
+      continue
+    fi
+    if gha -X POST "repos/$TARGET/actions/workflows/$id/dispatches" -f "ref=$BRANCH" --silent; then
+      echo "Started \"$name\" on $BRANCH"
+    else
+      echo "::warning::dispatch: could not start \"$name\" (does it have workflow_dispatch, and does the app have Actions: write?)"
+    fi
+  done < <(jq -r '.[]' <<<"$DISPATCH")
 }
 
 pr_body() {
@@ -171,9 +193,12 @@ fetch_runs() {
   gha "repos/$TARGET/actions/runs?head_sha=$1&per_page=100" \
     --jq '[.workflow_runs | group_by(.name)[] | (sort_by([.run_attempt, .created_at]) | last)
            | {id, name, status, conclusion, url: .html_url}]' \
-  | jq --argjson want "$CHECKS" '[.[] | select(($want | length) == 0 or (.name as $n | $want | index($n)))]' > "$RUNS"
+  | jq --argjson want "$FILTER" '[.[] | select(($want | length) == 0 or (.name as $n | $want | index($n)))]' > "$RUNS"
 }
-missing_checks() { jq -r --argjson want "$CHECKS" '[$want[] as $w | select(([.[].name] | index($w)) == null) | $w] | join(", ")' "$RUNS"; }
+# REQUIRED: workflows that must report. FILTER: which runs count ([] = all).
+REQUIRED=$(jq -c -n --argjson a "${CHECKS:-[]}" --argjson b "${DISPATCH:-[]}" '$a + $b | unique')
+FILTER=$(jq -c -n --argjson a "${CHECKS:-[]}" --argjson r "$REQUIRED" 'if ($a | length) == 0 then [] else $r end')
+missing_checks() { jq -r --argjson want "$REQUIRED" '[$want[] as $w | select(([.[].name] | index($w)) == null) | $w] | join(", ")' "$RUNS"; }
 running_checks() { jq -r '[.[] | select(.status != "completed") | .name] | join(", ")' "$RUNS"; }
 ok_q='(.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")'
 

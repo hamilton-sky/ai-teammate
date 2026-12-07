@@ -27,6 +27,13 @@ build, tests and runners.
    feature-flow's fix mode, the fix is pushed, and step 3 repeats, up to
    `fix-rounds` times. Then it hands over to you, with the PR left as a draft.
 
+**Several systems.** The code is written and the quick checks run on one
+machine (`runs-on`, default Linux). Tests that need Linux *and* Windows belong
+in the target's own CI, for example a matrix job. The teammate waits for all of
+them and sends failures from any system into the same fix round. Workflows that
+only run on demand can be listed under `dispatch:`, and the teammate starts them
+after each push.
+
 With `wait-for-ci: false` the run stops after step 2: a clean build is marked
 ready and the target's CI reports on the PR by itself.
 
