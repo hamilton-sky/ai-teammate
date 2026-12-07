@@ -25,7 +25,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ vars.TEAMMATE_APP_ID }}
+          # App IDs are not secret. Falls back to the known ID if the variable is missing.
+          app-id: ${{ vars.TEAMMATE_APP_ID || secrets.TEAMMATE_APP_ID || '6095347' }}
           private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
 
       - name: Check out with the app token
