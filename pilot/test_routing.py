@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from feature_flow.commands import launch, routing
+from feature_flow.commands import launch, routing, structured
 
 adapter = Path(__file__).with_name("adapter") / "claude"
 bridge = runpy.run_path(str(adapter))
@@ -16,32 +16,35 @@ facts = {"route": "feature", "scope": ["web/src/App.tsx"], "risk": "normal", "re
 answer = {"is_error": False, "result": "prose", "structured_output": facts, "usage": {"input_tokens": 5}}
 
 
+def decode(raw):
+    return structured.decode("flow-scout", raw)
+
+
 class Routing(unittest.TestCase):
     def test_optional_null_is_absent_but_scope_is_never_silently_rewritten(self):
         initial = {**facts, "consult": "tester", "question": "Check approach?"}
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            self.assertEqual(bridge["prior_scope"](directory), "")
-            (directory / "routing-1.json").write_text(json.dumps({**answer, "structured_output": initial}))
-            self.assertIn("web/src/App.tsx", bridge["prior_scope"](directory))
+            self.assertEqual(
+                routing.assessment(decode(json.dumps({**answer, "structured_output": initial}))), initial
+            )
             changed = {**facts, "scope": ["web/src/Results.tsx"], "question": None}
-            output = bridge["convert"](json.dumps({**answer, "structured_output": changed}))
-            assessment = routing.assessment(output["result"])
+            output = decode(json.dumps({**answer, "structured_output": changed}))
+            assessment = routing.assessment(output)
             self.assertNotIn("question", assessment)
             with self.assertRaises(ValueError):
                 routing.reconcile(initial, assessment, directory)
         with self.assertRaises(ValueError):
-            bridge["convert"](json.dumps({**answer, "structured_output": {**initial, "question": None}}))
+            decode(json.dumps({**answer, "structured_output": {**initial, "question": None}}))
 
     def test_only_auto_route(self):
-        def args(name, prompt):
-            return ["--agents", json.dumps({name: {"prompt": prompt}}), "--agent", name]
+        from unittest.mock import patch
 
-        matches = bridge["is_assessment"]
-        self.assertTrue(matches(args("flow-scout", routing.ASSESS)))
-        self.assertFalse(matches(args("flow-scout", "Read the code for a planner")))
-        self.assertFalse(matches(args("ticket-builder", routing.ASSESS)))
-        self.assertFalse(matches(["--version"]))
+        with patch.dict(os.environ, FLOW_CLAUDE_STRUCTURED="1"):
+            for prompt in (routing.ASSESS, "Read the code for a planner"):
+                args = ["--agents", "{}"]
+                structured.configure("flow-scout", {"prompt": prompt}, args)
+                self.assertEqual("--json-schema" in args, prompt == routing.ASSESS)
 
     def test_unusable_or_ambiguous_replies_stop(self):
         for data in [
@@ -56,17 +59,17 @@ class Routing(unittest.TestCase):
             {**facts, "_required_route": "quick"},
         ]:
             with self.subTest(data=data), self.assertRaises(ValueError):
-                bridge["convert"](json.dumps({**answer, "structured_output": data}))
+                decode(json.dumps({**answer, "structured_output": data}))
         with self.assertRaises(ValueError):
-            bridge["convert"](json.dumps({**answer, "is_error": True}))
+            decode(json.dumps({**answer, "is_error": True}))
         with self.assertRaises(ValueError):
-            bridge["convert"]('{"is_error":false,"is_error":true}')
+            decode('{"is_error":false,"is_error":true}')
         with self.assertRaises(ValueError):
-            bridge["convert"](json.dumps({"is_error": False, "result": json.dumps(facts)}))
+            decode(json.dumps({"is_error": False, "result": json.dumps(facts)}))
 
     def test_named_agent_result_must_be_one_complete_assessment(self):
         def convert(text, **extra):
-            return bridge["convert"](
+            return decode(
                 json.dumps(
                     {"type": "result", "subtype": "success", "is_error": False, "result": text, **extra}
                 )
@@ -75,7 +78,7 @@ class Routing(unittest.TestCase):
         raw = json.dumps(facts)
         fenced = "```json\n" + raw + "\n```"
         for text in (raw, fenced):
-            self.assertEqual(json.loads(convert(text)["result"]), facts)
+            self.assertEqual(json.loads(convert(text)), facts)
         for text in (
             "prefix" + fenced,
             fenced + "\nignored",
@@ -106,31 +109,29 @@ else:
             env = dict(
                 os.environ,
                 PILOT_CLAUDE=str(fake),
-                PILOT_DIAGNOSTICS=tmp,
                 PATH=str(adapter.parent) + os.pathsep + os.environ["PATH"],
                 REPLY=json.dumps({**answer, "structured_output": request}),
             )
-            args = [
-                "claude",
-                "-p",
-                "--agent",
-                "flow-scout",
-                "--agents",
-                json.dumps({"flow-scout": {"prompt": routing.ASSESS}}),
-            ]
-            done = subprocess.run(
-                args, env=env, input="test request", capture_output=True, text=True, check=True
-            )
-            reply = launch.Claude.reply(None, done, None)
-            self.assertEqual(routing.assessment(reply), request)
-            self.assertEqual(json.loads(done.stdout)["usage"], answer["usage"])
-            self.assertEqual(json.loads((Path(tmp) / "routing-1.json").read_text())["result"], "prose")
-            env["REPLY"] = "invalid"
-            bad = subprocess.run(
-                args, env=env, input="test request", capture_output=True, text=True, check=False
-            )
-            self.assertNotEqual(bad.returncode, 0)
-            self.assertEqual((Path(tmp) / "routing-2.json").read_text().strip(), "invalid")
+            from unittest.mock import patch
+
+            args = ["claude", "-p", "--agent", "flow-scout", "--agents", "{}"]
+            with patch.dict(os.environ, FLOW_CLAUDE_STRUCTURED="1", FLOW_PRIVATE_DIAGNOSTICS=tmp):
+                structured.configure("flow-scout", {"prompt": routing.ASSESS}, args)
+                done = subprocess.run(
+                    args, env=env, input="test request", capture_output=True, text=True, check=True
+                )
+                reply = launch.Claude.reply(None, done, None)
+                self.assertEqual(routing.assessment(reply), request)
+                self.assertEqual(json.loads(done.stdout)["usage"], answer["usage"])
+                env["REPLY"] = "invalid"
+                bad = subprocess.run(
+                    args, env=env, input="test request", capture_output=True, text=True, check=True
+                )
+                with self.assertRaises(ValueError):
+                    launch.Claude.reply(None, bad, None)
+                saved = [json.loads(path.read_text()) for path in Path(tmp).glob("response-*.json")]
+                self.assertIn("invalid", [item["response"].strip() for item in saved])
+                self.assertIn("routing", [item["reason"] for item in saved])
             normal = subprocess.check_output(
                 ["claude", "--version"], env=env, input="test request", text=True
             )
@@ -164,8 +165,12 @@ else:
                 continue
             self.assertEqual(role["tools"], original["tools"])
             self.assertTrue(role["prompt"].startswith("Original role\n"))
-            self.assertIn("'Grouping: tickets '", role["prompt"])
-            self.assertIn("'Grouping: stories '", role["prompt"])
+            from unittest.mock import patch
+
+            with patch.dict(os.environ, FLOW_CLAUDE_STRUCTURED="1"):
+                structured.configure(name, role, args)
+            self.assertIn("Grouping: tickets ", role["prompt"])
+            self.assertIn("Grouping: stories ", role["prompt"])
         with tempfile.TemporaryDirectory() as tmp:
             draft = Path(tmp)
             tasks = draft / "tasks"

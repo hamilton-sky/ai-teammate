@@ -35,10 +35,12 @@ The publisher verifies the exact saved receipt and independent inputs, limits pa
 
 For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 pilot/test_checkpoint.py`. The test uses a disposable key, no account secrets and no model.
 
-## Automatic routing on Claude Code
+## Claude planning and recovery
 
-The pinned CLI reads Claude's `result` text as a single JSON assessment. The [routing adapter](adapter/claude) requests [structured output](https://code.claude.com/docs/en/headless) only for the exact automatic assessment prompt. It preserves the model, original question, permissions, usage and consultation fields. The feature planner gets a reminder of the exact plain-text grouping syntax required in spec.md. It still chooses the grouping and writes the rationale. The planner also gets two review requirements. Keep the full acceptance command in commands.md and put reproducible stale-response proof in the ticket completion criteria, including a negative control in a disposable copy. The adapter never edits a draft. All other roles, including ordinary planning scouts and reviewers, execute the installed CLI unchanged. The adapter prefers the structured field. If absent on a successful named-agent response, the entire result must be a single JSON document, optionally inside one JSON code fence. A null optional question with no consultation means no question. Follow-up assessments receive the earlier file list. Feature Flow rejects changes to that scope. All keys and consultation fields must still validate. Missing, invalid or ambiguous assessments stop the job. Feature Flow still decides the route.
+Feature Flow 0.75.0 owns Claude JSON response validation for automatic routing, planners, builders and reviewers. The [pilot adapter](adapter/claude) adds only the agreed Baatra guidance on whole-delivery acceptance and reproducible stale-response proof. It never parses or edits replies.
 
-Inspect `private/<run ID>/routing-<n>.json`, its stderr and process exit in the encrypted checkpoint for the original response. Keep the raw provider data private. Never infer the route from prose. The controller change starts a new trial. Do not restore checkpoints across controller revisions.
+The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every producer call. A valid negative draft review permits one revision within the same job. Feature Flow archives the rejected draft and review under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
 
-With Feature Flow 0.74.0 installed and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. The tests use a disposable key and a local provider fixture.
+Inspect private/&lt;run ID&gt;/response-*.json inside the encrypted checkpoint for automatic routing diagnostics and rejected JSON responses. Keep these files private. Start a new trial after a controller upgrade and never reuse checkpoints from a different controller revision.
+
+With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. Tests use disposable keys and a local provider fixture.
