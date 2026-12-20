@@ -5,6 +5,14 @@ import json
 import os
 import sys
 
+ACCEPTANCE = "plans/discovery-clear-filters-v2/acceptance/run.mjs"
+ROUTING_SCOPE = (
+    "web/src/App.tsx", "web/src/Results.tsx", "web/src/discovery-api.ts", "web/src/styles.css",
+    "web/test/filters.test.mjs", "web/test/results.test.mjs",
+    "plans/discovery-clear-filters-v2/spec.md", "plans/discovery-clear-filters-v2/commands.md",
+    ACCEPTANCE,
+)
+
 SEARCH_CLEANUP = "return () => request.abort();\n  }, [city, category, q, openNow, key]);"
 
 PROOF = f"""
@@ -49,6 +57,18 @@ def explain_plan_contract(args):
     if "--agent" not in args or "--agents" not in args:
         return
     name = args[args.index("--agent") + 1]
+    if name == "flow-scout" and "--json-schema" in args:
+        index = args.index("--agents") + 1
+        definitions = json.loads(args[index])
+        definitions[name]["prompt"] += (
+            "\nFor this Baatra pilot use this initial assessment scope, including the required "
+            "acceptance runner even before it exists and even when asking a consultant: "
+            + json.dumps(ROUTING_SCOPE)
+            + "\nKeep the same scope after consultation. If other files are required, report "
+            "the actual change for review. Never suppress a scope conflict or a question."
+        )
+        args[index] = json.dumps(definitions)
+        return
     if name not in ("feature-planner", "plan-reviewer"):
         return
     index = args.index("--agents") + 1
