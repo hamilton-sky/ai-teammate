@@ -85,7 +85,21 @@ class Evidence(unittest.TestCase):
         )
 
     def ticket(self, number, deps):
-        (self.tasks / f"{number}-work.md").write_text(f"# Work\nStatus: open\nBlocked by: {deps}\n")
+        touches = "web/test/clear-filters-integration.test.mjs" if number == "03" else "web/src/App.tsx"
+        (self.tasks / f"{number}-work.md").write_text(f"# Work\nStatus: open\nBlocked by: {deps}\nTouches: {touches}\n")
+
+    def test_third_ticket_cannot_own_production_or_unlisted_paths(self):
+        path = self.tasks / "03-work.md"
+        original = path.read_text()
+        path.write_text(original.rstrip() + ", web/test/proof-lib.mjs, web/test/stale-proof.mjs\n")
+        self.approve()
+        for extra in (", web/src/App.tsx", ", web/test/other.mjs", "\nTouches: web/src/App.tsx", ", web/test/../src/App.tsx"):
+            path.write_text(original.rstrip() + extra + "\n")
+            with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "tests only"):
+                self.approve()
+        path.write_text(original.replace("clear-filters-integration.test.mjs", "proof-lib.mjs"))
+        with self.assertRaisesRegex(SystemExit, "tests only"):
+            self.approve()
 
     def approve(self):
         require_plan(self.plan, self.draft, DIGEST, BASE)

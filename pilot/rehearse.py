@@ -36,6 +36,8 @@ def execute(t, work, source):
     repo = fx.repo
     shutil.rmtree(repo.path("plans/f"))
     repo.path("web/src").mkdir(parents=True)
+    repo.path("web/test").mkdir()
+    repo.path("web/test/.keep").write_text("")
     repo.path("web/src/.keep").write_text("")
     repo.path("build.py").write_text(
         'from pathlib import Path\nassert Path("web/src").is_dir()\nprint("built")\n'
@@ -62,6 +64,8 @@ def execute(t, work, source):
     (root / "spec.md").write_text({spec!r})
     for number, deps, letter in (("01", "-", "a"), ("02", "01", "b"), ("03", "02", "c")):
         task = f"# {{letter}}\\n\\nType: task\\nStatus: open\\nBlocked by: {{deps}}\\nTest first: no\\nTouches: web/src/work-{{number}}-{{letter}}.txt\\n\\nFixture.\\n"
+        if number == "03":
+            task = task.replace("web/src/work-03-c.txt", "web/test/clear-filters-integration.test.mjs")
         (root / f"tasks/{{number}}-{{letter}}.md").write_text(task + {checks!r})
     print("PLAN: READY")
     sys.exit()
@@ -72,7 +76,7 @@ if sys.argv[1] == "plan-reviewer":
 """
     )
     tester = """import {existsSync} from 'node:fs';
-const ok=['01-a','02-b','03-c'].every(id=>existsSync('web/src/work-'+id+'.txt'));
+const ok=existsSync('web/test/clear-filters-integration.test.mjs') && ['01-a','02-b'].every(id=>existsSync('web/src/work-'+id+'.txt'));
 const ids='reset-active retained-city latest-search idle-reset rtl-access'.split(' ');
 console.log('FLOW-VERIFICATION '+JSON.stringify({status:ok?'passed':'failed',failure_type:ok?null:'product',executed:5,passed:ok?5:0,failed:ok?0:5,skipped:0,errors:0}));
 console.log('FLOW-ACCEPTANCE '+JSON.stringify({passed:ok?ids:[],failed:ok?[]:ids}));
@@ -93,7 +97,7 @@ process.exitCode=ok?0:1;
         .replace("plans/f", "plans/" + name)
         .replace("draft/f", "draft/" + name)
         .replace("Map: f", "Map: " + name)
-        .replace('Path("work-', 'Path("web/src/work-')
+        .replace('Path("work-%s.txt" % p.stem)', 'Path("web/test/clear-filters-integration.test.mjs" if p.stem == "03-c" else "web/src/work-%s.txt" % p.stem)')
     )
     # Exercise real Claude transport, including adapter, with a local executable in a restricted PATH.
     provider = work / "claude"

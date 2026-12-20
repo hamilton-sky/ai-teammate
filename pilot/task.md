@@ -11,6 +11,8 @@ Exercise the enabled action by keyboard in both views. After clearing, a hidden 
 Draft checks: browser
 Plan exactly three dependent standalone tickets in Careful mode. Ticket 01 covers state and queries, 02 accessible controls and 03 stale responses and browser integration. Explain their dependencies and why ticket 03 carries the full project checks within the three-ticket limit. Copy .github/ai-teammate/commands.md checks unchanged into the draft commands.md and add the selected mode. Require Acceptance: node plans/discovery-clear-filters-v2/acceptance/run.mjs and all five IDs on the Acceptance criteria line. Use the independent tester and keep the older suites intact.
 
+Ticket 03 is tests only. Its Touches line must include web/test/clear-filters-integration.test.mjs and may also include web/test/proof-lib.mjs and web/test/stale-proof.mjs. No other paths. Read production code only. Never edit it, even conditionally or as a fallback. If the integration test exposes a product defect, stop and report it against 01 or 02 for review. Apply mutations only in disposable proof copies. The planner and independent plan reviewer must check these limits.
+
 Include each of these commands in ticket 03's executable Done when checks, with the expected successful result.
 
 - node plans/discovery/verify.mjs build

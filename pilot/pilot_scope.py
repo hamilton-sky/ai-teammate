@@ -5,6 +5,8 @@ from pathlib import Path
 
 PLAN = "plans/discovery-clear-filters-v2/"
 ACCEPTANCE = PLAN + "acceptance/run.mjs"
+INTEGRATION_TEST = "web/test/clear-filters-integration.test.mjs"
+INTEGRATION_PATHS = (INTEGRATION_TEST, "web/test/stale-proof.mjs", "web/test/proof-lib.mjs")
 ROUTING_SCOPE = (
     "web/src/App.tsx",
     "web/src/Results.tsx",
@@ -14,10 +16,8 @@ ROUTING_SCOPE = (
     "web/test/results.test.mjs",
     "web/test/clear-filters.test.mjs",
     "web/test/clear-filters-a11y.test.mjs",
-    "web/test/clear-filters-integration.test.mjs",
+    *INTEGRATION_PATHS,
     "web/test/prove-red.mjs",
-    "web/test/stale-proof.mjs",
-    "web/test/proof-lib.mjs",
     PLAN + "spec.md",
     PLAN + "commands.md",
     PLAN + "map.md",
@@ -51,4 +51,6 @@ def checked_task():
         raise SystemExit(
             f"Pilot scope conflict or missing acceptance command: {sorted(unexpected)}"
         )
+    if "Ticket 03 is tests only." not in task or not set(INTEGRATION_PATHS) <= allowed:
+        raise SystemExit("Pilot scope missing ticket 03 tests-only policy")
     return task
