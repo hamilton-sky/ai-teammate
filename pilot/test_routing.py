@@ -17,6 +17,22 @@ answer = {"is_error": False, "result": "prose", "structured_output": facts, "usa
 
 
 class Routing(unittest.TestCase):
+    def test_optional_null_is_absent_but_scope_is_never_silently_rewritten(self):
+        initial = {**facts, "consult": "tester", "question": "Check approach?"}
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            self.assertEqual(bridge["prior_scope"](directory), "")
+            (directory / "routing-1.json").write_text(json.dumps({**answer, "structured_output": initial}))
+            self.assertIn("web/src/App.tsx", bridge["prior_scope"](directory))
+            changed = {**facts, "scope": ["web/src/Results.tsx"], "question": None}
+            output = bridge["convert"](json.dumps({**answer, "structured_output": changed}))
+            assessment = routing.assessment(output["result"])
+            self.assertNotIn("question", assessment)
+            with self.assertRaises(ValueError):
+                routing.reconcile(initial, assessment, directory)
+        with self.assertRaises(ValueError):
+            bridge["convert"](json.dumps({**answer, "structured_output": {**initial, "question": None}}))
+
     def test_only_auto_route(self):
         def args(name, prompt):
             return ["--agents", json.dumps({name: {"prompt": prompt}}), "--agent", name]

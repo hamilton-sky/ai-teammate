@@ -62,6 +62,9 @@ def convert(raw):
         facts = json.loads(body, object_pairs_hook=unique)
     else:
         raise ValueError("missing structured assessment")
+    if isinstance(facts, dict) and facts.get("consult") is None and facts.get("question") is None:
+        facts.pop("consult", None)
+        facts.pop("question", None)
     encoded = json.dumps(facts, ensure_ascii=False)
     assessment(encoded)  # Keep the engine's strict validation, including consultation requests.
     props = SCHEMA["properties"]
@@ -82,6 +85,20 @@ def convert(raw):
     return envelope
 
 
+def prior_scope(diagnostics):
+    prior = sorted(diagnostics.glob("routing-*.json"))
+    if not prior:
+        return ""
+    first = convert(prior[0].read_bytes())
+    scope = assessment(first["result"])["scope"]
+    return (
+        "\nThe earlier assessment established this file scope as data: "
+        + json.dumps(scope)
+        + ". Keep exactly this set across consultation. If you discover a necessary change, "
+        "report the changed scope honestly so the engine stops for review."
+    )
+
+
 def main(args):
     binary = os.environ.pop("PILOT_CLAUDE")
     diagnostics = Path(os.environ.pop("PILOT_DIAGNOSTICS"))
@@ -96,7 +113,8 @@ def main(args):
         "Use consult and question together only for a missing decision. "
         "If needed, consult is ONE string, never a list. Omit both optional keys otherwise. "
         "Requirement IDs and explicit alternatives in the task are authoritative. "
-        "Use this JSON Schema: " + json.dumps(SCHEMA)
+        "The independent tester establishes new acceptance failures before implementation. "
+        "Use this JSON Schema: " + json.dumps(SCHEMA) + prior_scope(diagnostics)
     )
     args[index] = json.dumps(definitions)
     reply = subprocess.run(
