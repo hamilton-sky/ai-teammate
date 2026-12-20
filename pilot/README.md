@@ -45,7 +45,7 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.4 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
+Feature Flow 0.75.5 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
 
 The engine corrects at most one redundant field per reply. An empty question without a consultation is omitted. A single identical trailing verdict in the JSON body is removed. Alternatively, one overlong informational reason may use a short sentence in the notice while retaining its full explanation in the reply. All validation runs after correction. Inspect private diagnostics for correction reasons. No additional model call is needed.
 
@@ -60,3 +60,11 @@ With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unitt
 ### Supervised status correction
 
 Exit 15 with `ticket_status_mismatch` is a checkpoint for inspection. Check the submitted work, tests, scope, status change and attempt note. If the proof supports a correction, dispatch `resume` from that successful job. Feature Flow rechecks the revision and limits the correction to one ticket status commit. The original approval, review and acceptance gates still apply. A repeated mismatch or a failed job ends the trial.
+
+### Reproducible plan review
+
+A successful Claude text response can contain complete engineering records between findings before the terminal status. Feature Flow retains their order and the original reply in private diagnostics. A valid negative review follows the existing single revision path. Conflicting or malformed replies stop the run.
+
+For each test-first ticket check the test-only commit, its exact file list, the failing product assertion with the test present and the same passing test after implementation. A locator timeout or a handoff note cannot prove the behavior. Mutation checks run in disposable copies. Verify the search cleanup in context because the city-loading effect also aborts requests. Keep proof helpers in approved web test paths, outside the ordinary test glob and the tester-owned acceptance suite.
+
+At each pause inspect the controller summary, the underlying producer exit and both Retro exports. Confirm the delivery ID, sequential attempt, approved digest, policy, clean Git head and history before resuming. Stop on missing evidence, an exhausted review, scope drift or a new decision for the owner. Publication always requires a separate explicit operation.
