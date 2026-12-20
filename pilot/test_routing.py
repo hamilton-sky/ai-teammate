@@ -25,7 +25,7 @@ class Routing(unittest.TestCase):
     def test_optional_null_is_absent_but_scope_is_never_silently_rewritten(self):
         initial = {**facts, "consult": "tester", "question": "Check approach?"}
         with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
+            directory = Path(tmp).resolve()
             self.assertEqual(
                 routing.assessment(decode(json.dumps({**answer, "structured_output": initial}))), initial
             )
@@ -37,6 +37,28 @@ class Routing(unittest.TestCase):
                 routing.reconcile(initial, assessment, directory)
         with self.assertRaises(ValueError):
             decode(json.dumps({**answer, "structured_output": {**initial, "question": None}}))
+
+    def test_pilot_scope_is_stable_across_tester_consultation(self):
+        runner = "plans/discovery-clear-filters-v2/acceptance/run.mjs"
+        self.assertIn("Acceptance: node " + runner, adapter.parents[1].joinpath("task.md").read_text())
+        scope = list(bridge["ROUTING_SCOPE"])
+        self.assertEqual(scope.count(runner), 1)
+        initial = {**facts, "scope": scope, "consult": "tester", "question": "How to prove?"}
+        followup = {**facts, "scope": scope}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with self.assertRaises(ValueError):
+                routing.reconcile({**initial, "scope": [p for p in scope if p != runner]}, followup, root)
+            self.assertEqual(routing.reconcile(initial, followup, root)["route"], "careful")
+            for changed in (scope[:-1], scope + ["web/src/Register.tsx"], scope + [".github/workflows/x.yml"]):
+                with self.assertRaises(ValueError):
+                    routing.reconcile(initial, {**followup, "scope": changed}, root)
+
+    def test_nonrouting_scout_is_unchanged(self):
+        args = ["--agent", "flow-scout", "--agents", "{}"]
+        original = args.copy()
+        bridge["explain_plan_contract"](args)
+        self.assertEqual(args, original)
 
     def test_only_auto_route(self):
         from unittest.mock import patch
@@ -99,6 +121,7 @@ class Routing(unittest.TestCase):
 import sys, json, os
 assert sys.stdin.read() == 'test request'
 if '--json-schema' in sys.argv:
+    assert 'plans/discovery-clear-filters-v2/acceptance/run.mjs' in sys.argv[sys.argv.index('--agents')+1]
     assert 'ONE string' in json.loads(sys.argv[sys.argv.index('--agents')+1])['flow-scout']['prompt']
     assert 'risk' in json.loads(sys.argv[sys.argv.index('--json-schema')+1])['required']
     print(os.environ['REPLY'])

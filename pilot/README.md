@@ -53,6 +53,8 @@ A plan must supply exactly three dependent tickets, the five requested criteria,
 
 The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every producer call. Grouping, story structure, hidden Answer proof and a valid negative draft review share one planner revision per job. Careful mode uses dependent standalone tickets with individual verification and review. Feature Flow archives the rejected draft and findings under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
 
+The structured routing scout receives the nine initial assessment paths in `adapter/claude`, including the required `plans/discovery-clear-filters-v2/acceptance/run.mjs` before any tester consultation. This guidance only affects automatic routing. Feature Flow still compares the actual responses and stops on scope changes. The reviewed ticket paths and approval digest govern implementation.
+
 Inspect private/&lt;run ID&gt;/response-*.json inside the encrypted checkpoint for automatic routing diagnostics and rejected JSON responses. Keep these files private. Start a new trial after a controller upgrade and never reuse checkpoints from a different controller revision.
 
 With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. Tests use disposable keys and a local provider fixture.
