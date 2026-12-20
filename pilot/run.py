@@ -1,11 +1,11 @@
 """One manual dispatch runs at most one Feature Flow session."""
 
-import json
 import os
 import shutil
 import subprocess
 
-from checkpoint import CONTROL, EVIDENCE, FEATURE, STATE, TARGET, clean, require
+from checkpoint import CONTROL, EVIDENCE, FEATURE, STATE, TARGET, clean, git, require
+from evidence import read_result, require_execution, require_handoff, require_plan
 
 op = os.environ["OPERATION"]
 prior = os.environ.get("PRIOR_RUN", "")
@@ -41,8 +41,12 @@ def run():
         require((STATE / "probe").read_text() == prior, "incorrect probe restored")
         print("Verified encrypted cross-job checkpoint and Git history")
         return
+    baseline = os.environ["BASELINE"]
+    draft = STATE / "draft" / FEATURE
+    previous = read_result(EVIDENCE / prior, git("rev-parse", "HEAD")) if prior else None
     cmd = ["feature-flow", "run", "--ci", "--launcher", "claude"]
     if op == "resume":
+        require_handoff(previous, baseline)
         require(
             capture("doctor.txt", "feature-flow", "doctor", FEATURE, "--portable") == 0,
             "portable checkpoint validation failed",
@@ -51,22 +55,8 @@ def run():
     else:
         cmd.extend(["--feature", FEATURE, "--route", "auto", "--task", (CONTROL / "task.md").read_text()])
         if op == "approve":
-            plan = json.loads((EVIDENCE / prior / "result.json").read_text())
             digest = os.environ["APPROVAL"]
-            require(
-                plan["status"] == "approval_required"
-                and plan.get("approval_digest") == digest
-                and plan["strategy"] == "planned"
-                and len(plan["approved_scope"]) >= 2
-                and plan["obligations"]["tickets_per_session"] == 1
-                and plan["obligations"]["test_evidence"] == "required"
-                and plan["obligations"]["whole_delivery_review"]
-                and plan["obligations"]["acceptance"]
-                and {"reset-active", "retained-city", "latest-search", "idle-reset", "rtl-access"}.issubset(
-                    plan["obligations"]["criteria"]
-                ),
-                "review the exact multi-ticket plan before approval",
-            )
+            require_plan(previous, draft, digest, baseline)
             cmd.extend(["--approve", digest])
 
     try:
@@ -75,21 +65,13 @@ def run():
         os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         for fmt, filename in [("json", "retro.json"), ("markdown", "retro.md")]:
             capture(filename, "feature-flow", "retro", FEATURE, "--strict", "--format", fmt)
-    result = json.loads((results / "result.json").read_text())
-    require(result["exit_code"] == rc and clean(), "inconsistent producer exit or dirty tree")
     print("Producer exit", rc, "• inspect the encrypted checkpoint before continuing")
+    result = read_result(results, git("rev-parse", "HEAD"))
+    require(result["exit_code"] == rc and clean(), "inconsistent producer exit or dirty tree")
     if op == "plan":
-        require(
-            rc == 10 and result["status"] == "approval_required" and result.get("approval_digest"),
-            "no approvable plan",
-        )
-    elif rc == 0:
-        require(
-            result["status"] == "completed" and result["outcome"]["delivery_accepted"] is True,
-            "execution did not accept the delivery",
-        )
+        require_plan(result, draft, result.get("approval_digest"), baseline)
     else:
-        require(rc in (14, 15), "execution stopped for operator review")
+        require_execution(result, previous, baseline)
 
 
 if __name__ == "__main__":

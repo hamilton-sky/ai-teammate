@@ -157,6 +157,12 @@ else:
         }
         with self.assertRaisesRegex(ValueError, "ambiguous_body"):
             structured.render(invalid, "planner")
+        # Only the bounded decoder may remove one exact duplicate.
+        raw = json.dumps({"is_error": False, "structured_output": invalid})
+        self.assertEqual(structured.decode("feature-planner", raw).count("PLAN: READY"), 1)
+        invalid["body"] = "Summary\nPLAN: QUESTIONS"
+        with self.assertRaisesRegex(ValueError, "ambiguous_body"):
+            structured.decode("feature-planner", json.dumps({"is_error": False, "structured_output": invalid}))
         self.assertIn("Do not repeat that runner in ticket headers or ticket checks", prompt)
         self.assertIn("failing test commit before implementation", prompt)
         self.assertIn("reproducible proof in Done when", prompt)
