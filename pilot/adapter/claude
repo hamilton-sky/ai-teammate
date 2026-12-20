@@ -99,7 +99,7 @@ def prior_scope(diagnostics):
     )
 
 
-def explain_grouping(args):
+def explain_plan_contract(args):
     if "--agent" not in args or "--agents" not in args:
         return
     name = args[args.index("--agent") + 1]
@@ -113,7 +113,19 @@ def explain_grouping(args):
         "or, if the tickets have Story headers, 'Grouping: stories '. "
         "After that space provide your actual rationale on the same line. "
         "No bullet, indentation, Markdown styling or punctuation after tickets or stories. "
-        "Check this line and the ticket dependencies before finishing the draft."
+        "Check this line and the ticket dependencies before finishing the draft. "
+        "Include the ready and compatible counts, first start and any shared-file conflicts. "
+        "\nFor this pilot put the whole-feature Acceptance: command and named criteria in "
+        "commands.md only. Do not repeat that runner in ticket headers or ticket checks. "
+        "The independent tester owns the acceptance suite. The conductor runs it for the delivery. "
+        "\nFor latest-search require the stale-response regression in a failing test commit "
+        "before implementation. A missing control alone cannot demonstrate race sensitivity. "
+        "Include reproducible proof in Done when, never solely in an Answer or handoff. "
+        "Name the tests and command, how to delay and release the old response after fresh results, "
+        "and the assertions for the fresh results remaining visible. Require the same tests to "
+        "pass on the intended revision and fail specifically on stale behavior when the relevant "
+        "guards are disabled in a separate disposable copy outside the repository. Specify the "
+        "exact temporary changes and expected failure. Keep the real checkout and checks intact."
     )
     args[index] = json.dumps(definitions)
 
@@ -123,7 +135,7 @@ def main(args):
     diagnostics = Path(os.environ.pop("PILOT_DIAGNOSTICS"))
     os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
     if not is_assessment(args):
-        explain_grouping(args)
+        explain_plan_contract(args)
         os.execv(binary, [binary, *args])
     # Supply the response contract inside the named role as well as on the CLI.
     index = args.index("--agents") + 1

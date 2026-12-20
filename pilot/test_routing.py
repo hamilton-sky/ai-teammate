@@ -136,13 +136,28 @@ else:
             )
             self.assertEqual(normal.strip(), "unchanged")
 
+    def test_planner_keeps_delivery_acceptance_separate_and_proof_replayable(self):
+        name = "feature-planner"
+        definition = {name: {"prompt": "Plan", "model": "sonnet", "tools": ["Read", "Write"]}}
+        args = ["--agents", json.dumps(definition), "--agent", name]
+        bridge["explain_plan_contract"](args)
+        changed = json.loads(args[1])
+        prompt = changed[name].pop("prompt")
+        self.assertEqual(changed[name], {"model": "sonnet", "tools": ["Read", "Write"]})
+        self.assertIn("commands.md only", prompt)
+        self.assertIn("Do not repeat that runner in ticket headers or ticket checks", prompt)
+        self.assertIn("failing test commit before implementation", prompt)
+        self.assertIn("reproducible proof in Done when", prompt)
+        self.assertIn("fail specifically on stale behavior", prompt)
+        self.assertIn("separate disposable copy outside the repository", prompt)
+
     def test_planner_gets_the_pinned_grouping_format(self):
         from feature_flow.plan.stories import grouping_problem
 
         for name in ("feature-planner", "plan-reviewer", "flow-scout", "ticket-builder"):
             original = {"prompt": "Original role", "tools": ["Read"]}
             args = ["--agent", name, "--agents", json.dumps({name: original})]
-            bridge["explain_grouping"](args)
+            bridge["explain_plan_contract"](args)
             role = json.loads(args[-1])[name]
             if name != "feature-planner":
                 self.assertEqual(role, original)
