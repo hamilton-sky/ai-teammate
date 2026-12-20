@@ -19,6 +19,14 @@ A green workflow may mean a planned pause. Inspect each private result. Use a fr
 
 Review the exact Baatra main commit, including CI, dependency setup and the project commands. Verify a successful `ci.yml` run for that commit. Set the `BAATRA_PILOT_BASELINE` variable to its full SHA in this repository’s main-only `baatra-pilot` environment. Run both no-model probes. Never move this pin during a delivery. New baselines need new planning and approval.
 
+## Follow a running session
+
+The **Run the selected session** log samples the current phase, numeric ticket and first ten characters of the Git revision every ten seconds. It prints changes and a heartbeat each minute. Fast phases can pass between samples. A dash means no numeric ticket is available. These observations cannot authorize a handoff or publication.
+
+The log also shows new `STATUS-MISMATCH`, `STATUS-RETRY` and `STATUS-REPEATED` events. For a submitted ticket that should be resolved, inspect the encrypted evidence before resuming. A first eligible mismatch can produce `ticket_status_mismatch` with exit 15. A repeated mismatch reports `ticket_status_repeated` and stops for operator review. No automatic rerun occurs.
+
+The job summary separates the controller checks from the producer status, exit and known terminal reason. A passed controller with a paused producer is still a handoff. Unknown labels are withheld. The controller keeps raw output, ticket text, prompts, free-form findings and diagnostics out of progress messages.
+
 ## Inspect each private attempt
 
 Use GitHub CLI, jq, Python 3.13 and age 1.4. Keep the identity file at `~/.config/ai-teammate/baatra-pilot.agekey` private. On a trusted machine, from this repo, run:
@@ -37,7 +45,7 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.3 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
+Feature Flow 0.75.4 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
 
 The engine corrects at most one redundant field per reply. An empty question without a consultation is omitted. A single identical trailing verdict in the JSON body is removed. Alternatively, one overlong informational reason may use a short sentence in the notice while retaining its full explanation in the reply. All validation runs after correction. Inspect private diagnostics for correction reasons. No additional model call is needed.
 
@@ -48,3 +56,7 @@ The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every 
 Inspect private/&lt;run ID&gt;/response-*.json inside the encrypted checkpoint for automatic routing diagnostics and rejected JSON responses. Keep these files private. Start a new trial after a controller upgrade and never reuse checkpoints from a different controller revision.
 
 With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. Tests use disposable keys and a local provider fixture.
+
+### Supervised status correction
+
+Exit 15 with `ticket_status_mismatch` is a checkpoint for inspection. Check the submitted work, tests, scope, status change and attempt note. If the proof supports a correction, dispatch `resume` from that successful job. Feature Flow rechecks the revision and limits the correction to one ticket status commit. The original approval, review and acceptance gates still apply. A repeated mismatch or a failed job ends the trial.

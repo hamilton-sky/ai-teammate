@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 
+import progress
 from checkpoint import CONTROL, EVIDENCE, FEATURE, STATE, TARGET, clean, git, require
 from evidence import read_result, require_execution, require_handoff, require_plan
 
@@ -15,6 +16,7 @@ results.mkdir(parents=True)
 
 def capture(name, *command):
     env = os.environ.copy()
+    env.pop("GITHUB_STEP_SUMMARY", None)  # only the controller writes the public summary
     if name == "result.json":
         binary = shutil.which("claude")
         require(binary, "Claude CLI missing")
@@ -26,7 +28,12 @@ def capture(name, *command):
             PATH=str(CONTROL / "adapter") + os.pathsep + env["PATH"],
         )
     with (results / name).open("wb") as out, (results / (name + ".err")).open("wb") as err:
-        rc = subprocess.run(command, cwd=TARGET, env=env, stdout=out, stderr=err, check=False).returncode
+        if name == "result.json":
+            offset = progress.log_end()
+            with subprocess.Popen(command, cwd=TARGET, env=env, stdout=out, stderr=err) as process:
+                rc = progress.observe(process, op, offset)
+        else:
+            rc = subprocess.run(command, cwd=TARGET, env=env, stdout=out, stderr=err, check=False).returncode
     (results / (name + ".exit")).write_text(str(rc))
     return rc
 
@@ -75,4 +82,11 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    passed = False
+    start = progress.log_end()
+    try:
+        run()
+        passed = True
+    finally:
+        if op in ("plan", "approve", "resume"):
+            progress.finish(op, results, passed, start)
