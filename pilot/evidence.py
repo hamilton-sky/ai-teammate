@@ -2,10 +2,12 @@
 
 import json
 import re
+from pathlib import Path
 
 from checkpoint import FEATURE, TARGET, require
 from feature_flow.commands import delivery
 from feature_flow.plan import commands, tickets
+from pilot_scope import INTEGRATION_PATHS, INTEGRATION_TEST
 
 CRITERIA = {"reset-active", "retained-city", "latest-search", "idle-reset", "rtl-access"}
 RUNNER = f"node plans/{FEATURE}/acceptance/run.mjs"
@@ -115,7 +117,16 @@ def require_plan(plan, draft, digest, baseline):
         and all(graph.stat[n] == "open" for n in graph.order),
         "expected three open tickets matching the approved inventory",
     )
+    require(graph.order == [1, 2, 3], "expected tickets 01, 02 and 03")
     first, second, third = graph.order
+    body = Path(graph.path[third]).read_text()
+    paths = graph.touches.get(third, [])
+    require(
+        len(re.findall(r"(?im)^\s*Touches\s*:", body)) == 1
+        and INTEGRATION_TEST in paths
+        and set(paths) <= set(INTEGRATION_PATHS),
+        "ticket 03 must be tests only with the integration test and optional proof helpers",
+    )
     require(
         not graph.blk[first]
         and set(graph.blk[second]) == {first}
