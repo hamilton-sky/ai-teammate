@@ -80,8 +80,20 @@ def require_plan(plan, draft, digest, baseline):
     policy = plan["obligations"]
     doc = commands.read(draft / "commands.md")
     ids = doc.value("Acceptance criteria").replace(",", " ").split()
+    suite = draft / "acceptance"
     require(
-        policy["tickets_per_session"] == 1
+        not suite.is_symlink()
+        and (not suite.exists() or (suite.is_dir() and not any(suite.iterdir())))
+        and policy.get("existing_criteria") == []
+        and not doc.value("Acceptance existing").strip(),
+        "all five criteria require a new independent acceptance suite",
+    )
+    require(
+        policy.get("route") == "careful"
+        and policy.get("base_gate") is True
+        and policy.get("gate_full") is True
+        and policy.get("reviewers") == 2
+        and policy["tickets_per_session"] == 1
         and policy["lanes"] == 1
         and policy["test_evidence"] == "required"
         and policy["whole_delivery_review"] is True

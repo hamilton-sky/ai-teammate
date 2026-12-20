@@ -45,19 +45,31 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.7 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
+Feature Flow 0.75.8 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) supplies the nine initial assessment paths only to the structured routing scout. It passes planner, reviewer, builder and tester prompts through unchanged and never parses or edits replies. The [task](task.md) defines the Baatra-specific requirements.
 
 The engine corrects at most one redundant field per reply. An empty question without a consultation is omitted. A single identical trailing verdict in the JSON body is removed. Alternatively, one overlong informational reason may use a short sentence in the notice while retaining its full explanation in the reply. All validation runs after correction. Inspect private diagnostics for correction reasons. No additional model call is needed.
 
-A plan must supply exactly three dependent tickets, the five requested criteria, the feature acceptance runner and matching Retro evidence. Approve, resume and publish require the newest plan or execution run on this controller revision. A later failed delivery session closes the old chain. Resume also requires a verified pause with exit 14 or 15.
+Approval requires exactly three dependent tickets, Careful mode with the base gate, full checks and two reviewers, all five requested criteria, the feature acceptance runner and matching Retro evidence. Every criterion must be new. Leave the draft acceptance directory absent or empty so the independent tester writes the suite. Approve, resume and publish require the newest plan or execution run on this controller revision. A later failed delivery session closes the old chain. Resume also requires a verified pause with exit 14 or 15.
 
-The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every producer call. Grouping, story structure, hidden Answer proof and a valid negative draft review share one planner revision per job. Careful mode uses dependent standalone tickets with individual verification and review. Feature Flow archives the rejected draft and findings under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
+The controller enables `FLOW_CLAUDE_STRUCTURED`, `FLOW_PLAN_REVISIONS` and `FLOW_PLAN_CHECKLIST` for each producer call. Inspect all 18 numbered review decisions, including the evidence for each pass and the correction for each failure. Grouping, story structure, hidden Answer proof and a valid negative draft review share one planner revision per job. Careful mode uses dependent standalone tickets with individual verification and review. Feature Flow archives the rejected draft and findings under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
 
-The structured routing scout receives the nine initial assessment paths in `adapter/claude`, including the required `plans/discovery-clear-filters-v2/acceptance/run.mjs` before any tester consultation. This guidance only affects automatic routing. Feature Flow still compares the actual responses and stops on scope changes. The reviewed ticket paths and approval digest govern implementation.
+The nine assessment paths include `plans/discovery-clear-filters-v2/acceptance/run.mjs` before any tester consultation. Feature Flow still compares the actual responses and stops on scope changes. The reviewed ticket paths and approval digest govern implementation.
 
 Inspect private/&lt;run ID&gt;/response-*.json inside the encrypted checkpoint for automatic routing diagnostics and rejected JSON responses. Keep these files private. Start a new trial after a controller upgrade and never reuse checkpoints from a different controller revision.
 
 With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. Tests use disposable keys and a local provider fixture.
+
+### Offline controller rehearsal
+
+Use Python 3.13 on macOS or Linux with Git, Node 24, age 1.4 and age-keygen on PATH. Supply a trusted Feature Flow source checkout matching the controller pin, including `tests/py`. From the controller root run
+
+```sh
+python3 -B pilot/rehearse.py /path/to/feature-flow
+```
+
+The rehearsal creates disposable repositories and keys. A local executable simulates Claude responses through the actual adapter. The run checks encrypted restore, automatic routing, 18 plan-review decisions, approval of a synthetic digest, independent acceptance setup, a deliberate ticket status mismatch and recovery, and three ordered tickets across separate worktrees. It checks strict Retro JSON and Markdown on every producer attempt. A final clean restore verifies the local delivery receipt without credentials or a Git remote. The script stops before publication.
+
+This exercises the controller and Feature Flow together. The synthetic tests check fixture files. Baatra browser behavior, live provider quality, GitHub permissions, hosted CI and publication still require separate supervised validation.
 
 ### Supervised status correction
 
@@ -70,6 +82,10 @@ A positive scope check may include evidence after a period. Keep the scope decis
 ### Reproducible plan review
 
 A successful Claude text response can contain complete engineering records between findings before the terminal status. Feature Flow retains their order and the original reply in private diagnostics. A valid negative review follows the existing single revision path. Conflicting or malformed replies stop the run.
+
+The task opts into `Draft checks: browser`. Ticket 03 runs the full Build and Test commands alongside the other project checks. The conductor handles the independent acceptance runner separately. For Open Now, rely on controlled data for exact filtered counts. For idle reset, start with active filters and verify the transition to idle. Arm the old request's completion and failure listeners before clearing. The stale-response mutation must finish that request and fail the named assertion after the page processes the response.
+
+Check the documentation URLs for third-party APIs and tools in `map.md`. The pilot prepares locked dependencies and Chromium before each session. Disposable proof trees use private copies of those dependencies and their own Vite caches to avoid a second network installation. Never count missing dependencies, setup errors or timeouts as a regression.
 
 For each test-first ticket check the test-only commit, its exact file list, the failing product assertion with the test present and the same passing test after implementation. A locator timeout or a handoff note cannot prove the behavior. Mutation checks run in disposable copies. Verify the search cleanup in context because the city-loading effect also aborts requests. Keep proof helpers in approved web test paths, outside the ordinary test glob and the tester-owned acceptance suite.
 
