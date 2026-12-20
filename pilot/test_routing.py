@@ -48,6 +48,30 @@ class Routing(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge["convert"](json.dumps({"is_error": False, "result": json.dumps(facts)}))
 
+    def test_named_agent_result_must_be_one_complete_assessment(self):
+        def convert(text, **extra):
+            return bridge["convert"](
+                json.dumps(
+                    {"type": "result", "subtype": "success", "is_error": False, "result": text, **extra}
+                )
+            )
+
+        raw = json.dumps(facts)
+        fenced = "```json\n" + raw + "\n```"
+        for text in (raw, fenced):
+            self.assertEqual(json.loads(convert(text)["result"]), facts)
+        for text in (
+            "prefix" + fenced,
+            fenced + "\nignored",
+            raw + raw,
+            raw[:-1] + ', "risk":"high"}',
+            json.dumps({**facts, "consult": ["designer", "po"], "question": "Which?"}),
+        ):
+            with self.assertRaises(ValueError):
+                convert(text)
+        with self.assertRaises(ValueError):
+            convert(raw, structured_output=None)
+
     def test_cli_passes_request_and_preserves_usage_and_consultation(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "provider"
@@ -55,6 +79,7 @@ class Routing(unittest.TestCase):
 import sys, json, os
 assert sys.stdin.read() == 'test request'
 if '--json-schema' in sys.argv:
+    assert 'ONE string' in json.loads(sys.argv[sys.argv.index('--agents')+1])['flow-scout']['prompt']
     assert 'risk' in json.loads(sys.argv[sys.argv.index('--json-schema')+1])['required']
     print(os.environ['REPLY'])
 else:
