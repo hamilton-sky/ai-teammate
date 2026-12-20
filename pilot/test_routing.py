@@ -235,11 +235,12 @@ else:
             for number in ("01", "02"):
                 (tasks / f"{number}-task.md").write_text("# Task\nStatus: open\n")
             spec = draft / "spec.md"
-            for prefix in ("- Grouping: tickets. ", "Grouping: tickets. ", "- Grouping: tickets "):
+            for prefix in ("- Grouping: tickets. ", "Grouping: stories, ", "- Grouping: tickets "):
                 spec.write_text(prefix + "Controls depend on state.")
                 self.assertTrue(grouping_problem(draft))
-            spec.write_text("Grouping: tickets Controls depend on state.")
-            self.assertEqual(grouping_problem(draft), "")
+            for prefix in ("Grouping: tickets ", "Grouping: tickets. ", "Grouping: tickets, not stories, because "):
+                spec.write_text(prefix + "Controls depend on state.")
+                self.assertEqual(grouping_problem(draft), "")
 
     def test_named_planner_contract_survives_missing_structured_field(self):
         text = "Findings\nSTATUS: done\nEVIDENCE: Draft saved\nPLAN: READY"
