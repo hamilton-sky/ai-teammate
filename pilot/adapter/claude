@@ -5,15 +5,64 @@ import json
 import os
 import sys
 
+SEARCH_CLEANUP = "return () => request.abort();\n  }, [city, category, q, openNow, key]);"
+
+PROOF = f"""
+For each Test first: yes ticket, specify a distinct new web/test/*.test.mjs file and one
+named failing assertion against the preceding implementation. On a ready filtered page
+assert the clear control count before interaction. Avoid locator timeouts. For keyboard
+behavior identify the specific focus or layout assertion that would fail after ticket 01.
+Commit only that test file before implementation. Keep it unchanged afterwards.
+
+Give each such ticket a replayable Done when check, for example for 01:
+```check
+$ node web/test/prove-red.mjs 01
+exit 0
+prints RED-PROOF 01 OK
+```
+Specify the helper logic in the draft. Find the single-parent commit by exact subject
+test(discovery-clear-filters-v2): 01 failing test in git log --first-parent from HEAD
+(adapt number per ticket). Require git diff-tree --no-commit-id --name-only --no-renames -r
+on its SHA to list exactly the named test. Verify unchanged test content at HEAD.
+Run node --test on that file in a disposable git archive of the test-only SHA with private
+locked dependencies and an isolated Vite cache, then on the implementation. The unchanged
+base lacks the test. Require the named assertion to fail first and the same tests to pass
+now. Preserve the project's normal Test and Check web/ commands.
+
+For the stale proof, web/src/App.tsx has TWO abort cleanups. Match exactly once using
+this multiline search anchor and remove just its return line in the temporary copy:
+{SEARCH_CLEANUP}
+Preserve getCities and [cityAttempt]. Scope the ready and error signal guard changes
+to setSearch. Assert fresh results remain after the delayed response settles, even when
+the key check hides the stale row. Fail on any missing or ambiguous replacement.
+
+Put helper scripts such as web/test/prove-red.mjs and web/test/stale-proof.mjs in
+the implementing ticket's Touches, outside plans/ and the *.test.mjs glob. Introduce
+helpers after the failing commit. Use only Git history and current project dependencies
+so checks survive a fresh runner. Clean temporary copies in finally. Validate child results
+internally, reject setup errors, skips, timeouts and unrelated failures, and emit one
+success marker only after the expected outcomes. Avoid nested test summaries.
+"""
+
 
 def explain_plan_contract(args):
     if "--agent" not in args or "--agents" not in args:
         return
     name = args[args.index("--agent") + 1]
-    if name != "feature-planner":
+    if name not in ("feature-planner", "plan-reviewer"):
         return
     index = args.index("--agents") + 1
     definitions = json.loads(args[index])
+    if name == "plan-reviewer":
+        definitions[name]["prompt"] += (
+            "\nIndependently check each test-first replay and the search-only mutation against "
+            "the actual files. If a proof is missing or ambiguous, identify the affected ticket, "
+            "failed check and concrete correction in your review findings. Keep the normal verdict "
+            "format. Stay read-only. Evaluate the following guidance for the planner without "
+            "implementing it. Equivalent reproducible methods are valid.\n" + PROOF
+        )
+        args[index] = json.dumps(definitions)
+        return
     definitions[name]["prompt"] += (
         "\nFor this pilot put the whole-feature Acceptance: command and named criteria in "
         "commands.md only. Do not repeat that runner in ticket headers or ticket checks. "
@@ -30,7 +79,7 @@ def explain_plan_contract(args):
         "of the draft and dependencies. Put all engineering decisions in engineering. "
         "Use verdict as the only place for the final PLAN line. Never repeat the footer "
         "inside body, even in an example. Check for duplicate decision lines before sending. "
-        "Report the actual status and preserve every question, risk or blocker."
+        "Report the actual status and preserve every question, risk or blocker." + PROOF
     )
     args[index] = json.dumps(definitions)
 

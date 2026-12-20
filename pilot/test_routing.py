@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from feature_flow.commands import launch, routing, structured
+from feature_flow.verify import execution, floorguard, proof
 
 adapter = Path(__file__).with_name("adapter") / "claude"
 bridge = runpy.run_path(str(adapter))
@@ -162,17 +163,56 @@ else:
         self.assertEqual(structured.decode("feature-planner", raw).count("PLAN: READY"), 1)
         invalid["body"] = "Summary\nPLAN: QUESTIONS"
         with self.assertRaisesRegex(ValueError, "ambiguous_body"):
-            structured.decode("feature-planner", json.dumps({"is_error": False, "structured_output": invalid}))
+            structured.decode(
+                "feature-planner", json.dumps({"is_error": False, "structured_output": invalid})
+            )
         self.assertIn("Do not repeat that runner in ticket headers or ticket checks", prompt)
         self.assertIn("failing test commit before implementation", prompt)
         self.assertIn("reproducible proof in Done when", prompt)
         self.assertIn("fail specifically on stale behavior", prompt)
         self.assertIn("separate disposable copy outside the repository", prompt)
 
+    def test_proof_guidance_survives_independent_review_and_verification(self):
+        for name in ("feature-planner", "plan-reviewer"):
+            with self.subTest(name=name):
+                original = {"prompt": "Original role", "tools": ["Read"], "model": "inherit"}
+                args = ["--agent", name, "--agents", json.dumps({name: original})]
+                bridge["explain_plan_contract"](args)
+                role = json.loads(args[-1])[name]
+                prompt = role.pop("prompt")
+                self.assertEqual(role, {"tools": ["Read"], "model": "inherit"})
+                self.assertTrue(prompt.startswith("Original role\n"))
+                if name == "plan-reviewer":
+                    self.assertIn("concrete correction", prompt)
+                    self.assertIn("Stay read-only", prompt)
+                    self.assertNotIn("final PLAN line", prompt)
+                check = proof.Check("node web/test/prove-red.mjs 01", 0, ("RED-PROOF 01 OK",))
+                self.assertEqual(proof.checks_in("## Done when\n" + prompt), [check])
+                self.assertFalse(execution.problem(check.prints[0]))
+                self.assertIn("git diff-tree --no-commit-id --name-only --no-renames -r", prompt)
+                self.assertIn("assert the clear control count", prompt)
+                self.assertIn("test(discovery-clear-filters-v2): 01 failing test", prompt)
+                for path in ("web/test/prove-red.mjs", "web/test/stale-proof.mjs"):
+                    self.assertIn(path, prompt)
+                    self.assertTrue(floorguard.BUILT_IN.is_test(path))
+                    self.assertFalse(Path(path).match("*.test.mjs"))
+
+    def test_search_anchor_preserves_city_cleanup(self):
+        cleanup = "return () => request.abort();"
+        city = cleanup + "\n  }, [cityAttempt]);"
+        search = cleanup + "\n  }, [city, category, q, openNow, key]);"
+        source = city + "\n" + search
+        anchor = bridge["SEARCH_CLEANUP"]
+        self.assertEqual(source.count(cleanup), 2)
+        self.assertEqual(source.count(anchor), 1)
+        mutated = source.replace(anchor, anchor.removeprefix(cleanup))
+        self.assertIn(city, mutated)
+        self.assertEqual(mutated.count(cleanup), 1)
+
     def test_planner_gets_the_pinned_grouping_format(self):
         from feature_flow.plan.stories import grouping_problem
 
-        for name in ("feature-planner", "plan-reviewer", "flow-scout", "ticket-builder"):
+        for name in ("feature-planner", "flow-scout", "ticket-builder"):
             original = {"prompt": "Original role", "tools": ["Read"]}
             args = ["--agent", name, "--agents", json.dumps({name: original})]
             bridge["explain_plan_contract"](args)
