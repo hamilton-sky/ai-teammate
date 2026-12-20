@@ -1,1 +1,1 @@
-feature-flow-cli==0.75.0 --hash=sha256:5352458de0a9c2b8bce762b5803ac4f7bca821b1ff4429f51f0cf779f7805759
+feature-flow-cli @ https://files.pythonhosted.org/packages/cd/f3/df586124ce2298ea880b4b2b6d782034da05e133263cd7edcd44d17f0fe2/feature_flow_cli-0.75.1-py3-none-any.whl --hash=sha256:b8aff98d4bcee9da23fe8cbf805ac4792c9b1e7e58042a49f396b9a0b2e6be33
