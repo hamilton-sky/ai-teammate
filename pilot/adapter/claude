@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bridge Claude Code's structured_output to the pinned launcher's result field."""
+"""Explain the pinned planner format and bridge Claude Code routing responses."""
 
 import json
 import os
@@ -99,11 +99,31 @@ def prior_scope(diagnostics):
     )
 
 
+def explain_grouping(args):
+    if "--agent" not in args or "--agents" not in args:
+        return
+    name = args[args.index("--agent") + 1]
+    if name != "feature-planner":
+        return
+    index = args.index("--agents") + 1
+    definitions = json.loads(args[index])
+    definitions[name]["prompt"] += (
+        "\nFeature Flow 0.74.0 reads the multi-ticket grouping from spec.md. "
+        "Write exactly one plain line starting at column one with 'Grouping: tickets ' "
+        "or, if the tickets have Story headers, 'Grouping: stories '. "
+        "After that space provide your actual rationale on the same line. "
+        "No bullet, indentation, Markdown styling or punctuation after tickets or stories. "
+        "Check this line and the ticket dependencies before finishing the draft."
+    )
+    args[index] = json.dumps(definitions)
+
+
 def main(args):
     binary = os.environ.pop("PILOT_CLAUDE")
     diagnostics = Path(os.environ.pop("PILOT_DIAGNOSTICS"))
     os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
     if not is_assessment(args):
+        explain_grouping(args)
         os.execv(binary, [binary, *args])
     # Supply the response contract inside the named role as well as on the CLI.
     index = args.index("--agents") + 1
