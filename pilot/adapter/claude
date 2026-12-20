@@ -1,102 +1,9 @@
 #!/usr/bin/env python3
-"""Explain the pinned planner format and bridge Claude Code routing responses."""
+"""Supply Baatra-specific planning guidance. Feature Flow owns the transport and verdict."""
 
 import json
 import os
-import subprocess
 import sys
-from pathlib import Path
-
-from feature_flow.commands.routing import ASSESS, CONSULTANTS, ROUTES, assessment
-
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "route": {"type": "string", "enum": list(ROUTES[1:])},
-        "scope": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "Individual repository-relative file names, no directories or glob patterns.",
-        },
-        "risk": {"type": "string", "enum": ["low", "normal", "high"]},
-        "reason": {"type": "string"},
-        "consult": {"type": "string", "enum": list(CONSULTANTS)},
-        "question": {"type": "string"},
-    },
-    "required": ["route", "scope", "risk", "reason"],
-    "additionalProperties": False,
-}
-
-
-def is_assessment(args):
-    if "--agent" not in args or "--agents" not in args:
-        return False
-    name = args[args.index("--agent") + 1]
-    if name != "flow-scout":
-        return False
-    spec = json.loads(args[args.index("--agents") + 1])
-    return spec[name]["prompt"] == ASSESS
-
-
-def unique(pairs):
-    if len(dict(pairs)) != len(pairs):
-        raise ValueError("duplicate field")
-    return dict(pairs)
-
-
-def convert(raw):
-    envelope = json.loads(raw, object_pairs_hook=unique)
-    if not isinstance(envelope, dict) or envelope.get("is_error") is not False:
-        raise ValueError("failed Claude response")
-    if "structured_output" in envelope:
-        facts = envelope["structured_output"]
-    elif envelope.get("type") == "result" and envelope.get("subtype") == "success":
-        # Some named-agent sessions return the assessment in result even with --json-schema.
-        # Accept one complete document only. Never extract a JSON fragment from surrounding prose.
-        body = envelope.get("result")
-        if not isinstance(body, str):
-            raise ValueError("missing JSON assessment")
-        lines = body.strip().splitlines()
-        if len(lines) >= 3 and lines[0] == "```json" and lines[-1] == "```":
-            body = "\n".join(lines[1:-1])
-        facts = json.loads(body, object_pairs_hook=unique)
-    else:
-        raise ValueError("missing structured assessment")
-    if isinstance(facts, dict) and facts.get("consult") is None and facts.get("question") is None:
-        facts.pop("consult", None)
-        facts.pop("question", None)
-    encoded = json.dumps(facts, ensure_ascii=False)
-    assessment(encoded)  # Keep the engine's strict validation, including consultation requests.
-    props = SCHEMA["properties"]
-    if (
-        set(facts) - set(props)
-        or not set(SCHEMA["required"]).issubset(facts)
-        or facts["route"] not in props["route"]["enum"]
-        or facts["risk"] not in props["risk"]["enum"]
-        or not isinstance(facts["scope"], list)
-        or not all(isinstance(x, str) for x in facts["scope"])
-        or not isinstance(facts["reason"], str)
-        or not facts["reason"].strip()
-        or ("question" in facts) != ("consult" in facts)
-        or ("consult" in facts and facts["consult"] not in CONSULTANTS)
-    ):
-        raise ValueError("invalid routing fields")
-    envelope["result"] = encoded
-    return envelope
-
-
-def prior_scope(diagnostics):
-    prior = sorted(diagnostics.glob("routing-*.json"))
-    if not prior:
-        return ""
-    first = convert(prior[0].read_bytes())
-    scope = assessment(first["result"])["scope"]
-    return (
-        "\nThe earlier assessment established this file scope as data: "
-        + json.dumps(scope)
-        + ". Keep exactly this set across consultation. If you discover a necessary change, "
-        "report the changed scope honestly so the engine stops for review."
-    )
 
 
 def explain_plan_contract(args):
@@ -108,13 +15,6 @@ def explain_plan_contract(args):
     index = args.index("--agents") + 1
     definitions = json.loads(args[index])
     definitions[name]["prompt"] += (
-        "\nFeature Flow 0.74.0 reads the multi-ticket grouping from spec.md. "
-        "Write exactly one plain line starting at column one with 'Grouping: tickets ' "
-        "or, if the tickets have Story headers, 'Grouping: stories '. "
-        "After that space provide your actual rationale on the same line. "
-        "No bullet, indentation, Markdown styling or punctuation after tickets or stories. "
-        "Check this line and the ticket dependencies before finishing the draft. "
-        "Include the ready and compatible counts, first start and any shared-file conflicts. "
         "\nFor this pilot put the whole-feature Acceptance: command and named criteria in "
         "commands.md only. Do not repeat that runner in ticket headers or ticket checks. "
         "The independent tester owns the acceptance suite. The conductor runs it for the delivery. "
@@ -132,43 +32,10 @@ def explain_plan_contract(args):
 
 def main(args):
     binary = os.environ.pop("PILOT_CLAUDE")
-    diagnostics = Path(os.environ.pop("PILOT_DIAGNOSTICS"))
     os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
-    if not is_assessment(args):
-        explain_plan_contract(args)
-        os.execv(binary, [binary, *args])
-    # Supply the response contract inside the named role as well as on the CLI.
-    index = args.index("--agents") + 1
-    definitions = json.loads(args[index])
-    definitions["flow-scout"]["prompt"] += (
-        "\nReturn ONLY the complete JSON assessment. No prose or Markdown. "
-        "Use consult and question together only for a missing decision. "
-        "If needed, consult is ONE string, never a list. Omit both optional keys otherwise. "
-        "Requirement IDs and explicit alternatives in the task are authoritative. "
-        "The independent tester establishes new acceptance failures before implementation. "
-        "Use this JSON Schema: " + json.dumps(SCHEMA) + prior_scope(diagnostics)
-    )
-    args[index] = json.dumps(definitions)
-    reply = subprocess.run(
-        [binary, *args, "--json-schema", json.dumps(SCHEMA)], capture_output=True, check=False
-    )
-    index = len(list(diagnostics.glob("routing-*.json"))) + 1
-    prefix = diagnostics / f"routing-{index}"
-    prefix.with_suffix(".json").write_bytes(reply.stdout)
-    prefix.with_suffix(".err").write_bytes(reply.stderr)
-    prefix.with_suffix(".exit").write_text(str(reply.returncode))
-    if reply.returncode:
-        sys.stdout.buffer.write(reply.stdout)
-        return reply.returncode
-    try:
-        envelope = convert(reply.stdout)
-    except (ValueError, KeyError, TypeError):
-        # Preserve API error and usage metadata but never accept unstructured fallback text.
-        sys.stdout.buffer.write(reply.stdout)
-        return 1
-    print(json.dumps(envelope))
-    return 0
+    explain_plan_contract(args)
+    os.execv(binary, [binary, *args])
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    main(sys.argv[1:])

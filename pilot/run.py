@@ -20,7 +20,9 @@ def capture(name, *command):
         require(binary, "Claude CLI missing")
         env.update(
             PILOT_CLAUDE=binary,
-            PILOT_DIAGNOSTICS=str(results),
+            FLOW_PRIVATE_DIAGNOSTICS=str(results),
+            FLOW_CLAUDE_STRUCTURED="1",
+            FLOW_PLAN_REVISIONS="1",
             PATH=str(CONTROL / "adapter") + os.pathsep + env["PATH"],
         )
     with (results / name).open("wb") as out, (results / (name + ".err")).open("wb") as err:
