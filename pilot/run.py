@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 
 from checkpoint import CONTROL, EVIDENCE, FEATURE, STATE, TARGET, clean, require
@@ -13,8 +14,17 @@ results.mkdir(parents=True)
 
 
 def capture(name, *command):
+    env = os.environ.copy()
+    if name == "result.json":
+        binary = shutil.which("claude")
+        require(binary, "Claude CLI missing")
+        env.update(
+            PILOT_CLAUDE=binary,
+            PILOT_DIAGNOSTICS=str(results),
+            PATH=str(CONTROL / "adapter") + os.pathsep + env["PATH"],
+        )
     with (results / name).open("wb") as out, (results / (name + ".err")).open("wb") as err:
-        rc = subprocess.run(command, cwd=TARGET, stdout=out, stderr=err, check=False).returncode
+        rc = subprocess.run(command, cwd=TARGET, env=env, stdout=out, stderr=err, check=False).returncode
     (results / (name + ".exit")).write_text(str(rc))
     return rc
 

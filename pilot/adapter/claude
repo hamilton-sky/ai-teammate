@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Bridge Claude Code's structured_output to the pinned launcher's result field."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from feature_flow.commands.routing import ASSESS, CONSULTANTS, ROUTES, assessment
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "route": {"type": "string", "enum": list(ROUTES[1:])},
+        "scope": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Individual repository-relative file names, no directories or glob patterns.",
+        },
+        "risk": {"type": "string", "enum": ["low", "normal", "high"]},
+        "reason": {"type": "string"},
+        "consult": {"type": "string", "enum": list(CONSULTANTS)},
+        "question": {"type": "string"},
+    },
+    "required": ["route", "scope", "risk", "reason"],
+    "additionalProperties": False,
+}
+
+
+def is_assessment(args):
+    if "--agent" not in args or "--agents" not in args:
+        return False
+    name = args[args.index("--agent") + 1]
+    if name != "flow-scout":
+        return False
+    spec = json.loads(args[args.index("--agents") + 1])
+    return spec[name]["prompt"] == ASSESS
+
+
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("duplicate field")
+    return dict(pairs)
+
+
+def convert(raw):
+    envelope = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(envelope, dict) or envelope.get("is_error") is not False:
+        raise ValueError("failed Claude response")
+    facts = envelope.get("structured_output")
+    encoded = json.dumps(facts, ensure_ascii=False)
+    assessment(encoded)  # Keep the engine's strict validation, including consultation requests.
+    props = SCHEMA["properties"]
+    if (
+        set(facts) - set(props)
+        or not set(SCHEMA["required"]).issubset(facts)
+        or facts["route"] not in props["route"]["enum"]
+        or facts["risk"] not in props["risk"]["enum"]
+        or not isinstance(facts["scope"], list)
+        or not all(isinstance(x, str) for x in facts["scope"])
+        or not isinstance(facts["reason"], str)
+        or not facts["reason"].strip()
+        or ("question" in facts) != ("consult" in facts)
+        or ("consult" in facts and facts["consult"] not in CONSULTANTS)
+    ):
+        raise ValueError("invalid routing fields")
+    envelope["result"] = encoded
+    return envelope
+
+
+def main(args):
+    binary = os.environ.pop("PILOT_CLAUDE")
+    diagnostics = Path(os.environ.pop("PILOT_DIAGNOSTICS"))
+    os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
+    if not is_assessment(args):
+        os.execv(binary, [binary, *args])
+    # Keep the engine's stdin, read-only tools, hook, role and selected model intact.
+    reply = subprocess.run(
+        [binary, *args, "--json-schema", json.dumps(SCHEMA)], capture_output=True, check=False
+    )
+    index = len(list(diagnostics.glob("routing-*.json"))) + 1
+    prefix = diagnostics / f"routing-{index}"
+    prefix.with_suffix(".json").write_bytes(reply.stdout)
+    prefix.with_suffix(".err").write_bytes(reply.stderr)
+    prefix.with_suffix(".exit").write_text(str(reply.returncode))
+    if reply.returncode:
+        sys.stdout.buffer.write(reply.stdout)
+        return reply.returncode
+    try:
+        envelope = convert(reply.stdout)
+    except (ValueError, KeyError, TypeError):
+        # Preserve API error and usage metadata but never accept unstructured fallback text.
+        sys.stdout.buffer.write(reply.stdout)
+        return 1
+    print(json.dumps(envelope))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

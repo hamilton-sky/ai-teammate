@@ -34,3 +34,11 @@ The encrypted artifact expires after seven days. Keep evidence off public logs a
 The publisher verifies the exact saved receipt and independent inputs, limits paths, creates only `ai/discovery-clear-filters-v2` or reuses the identical head, waits up to 30 minutes for Baatra push CI and verifies draft reuse. No automatic repair, ready, merge or deploy step exists. Review all commits before authorizing a public push. A CI failure after the push leaves the branch for inspection.
 
 For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 pilot/test_checkpoint.py`. The test uses a disposable key, no account secrets and no model.
+
+## Automatic routing on Claude Code
+
+The pinned CLI reads Claude's `result` text as a single JSON assessment. The [routing adapter](adapter/claude) requests [structured output](https://code.claude.com/docs/en/headless) only for the exact automatic assessment prompt. It preserves the model, original question, permissions, usage and consultation fields. Other calls, including ordinary planning scouts, execute the installed CLI unchanged. Missing, invalid or ambiguous assessments stop the job. Feature Flow still decides the route.
+
+Inspect `private/<run ID>/routing-<n>.json`, its stderr and process exit in the encrypted checkpoint for the original response. Keep the raw provider data private. Never infer the route from prose. The controller change starts a new trial. Do not restore checkpoints across controller revisions.
+
+With Feature Flow 0.74.0 installed and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. The tests use a disposable key and a local provider fixture.
