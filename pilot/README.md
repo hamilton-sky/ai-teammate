@@ -37,7 +37,7 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.1 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) adds only the agreed Baatra guidance on whole-delivery acceptance and reproducible stale-response proof. It never parses or edits replies.
+Feature Flow 0.75.1 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
 
 The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every producer call. A valid negative draft review permits one revision within the same job. Feature Flow archives the rejected draft and review under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
 

@@ -146,6 +146,17 @@ else:
         prompt = changed[name].pop("prompt")
         self.assertEqual(changed[name], {"model": "sonnet", "tools": ["Read", "Write"]})
         self.assertIn("commands.md only", prompt)
+        self.assertIn("verdict as the only place", prompt)
+        invalid = {
+            "body": "Summary\nPLAN: READY",
+            "status": "done",
+            "evidence": "draft",
+            "engineering": [],
+            "verdict": "PLAN: READY",
+            "ask": "",
+        }
+        with self.assertRaisesRegex(ValueError, "ambiguous_body"):
+            structured.render(invalid, "planner")
         self.assertIn("Do not repeat that runner in ticket headers or ticket checks", prompt)
         self.assertIn("failing test commit before implementation", prompt)
         self.assertIn("reproducible proof in Done when", prompt)
