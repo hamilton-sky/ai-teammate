@@ -62,6 +62,7 @@ The [manual workflow](../.github/workflows/baatra-pilot.yml) uses a separate dis
 | --- | --- |
 | [task.md](../pilot/task.md) | Fixed product scope, named requirements and project checks |
 | [run.py](../pilot/run.py) | One planning or execution session, portable doctor on resume, raw outputs, exit codes and Retro |
+| [evidence.py](../pilot/evidence.py) | Check the three-ticket plan, original exit, strict Retro identity and delivery continuity across handoffs |
 | [checkpoint.py](../pilot/checkpoint.py) | Bundle the Git history and private data, encrypt and restore on a fresh runner |
 | [publish.py](../pilot/publish.py) | Validate expected inputs and evidence, restrict the public diff, wait for CI and confirm draft reuse |
 | [inspect.sh](../pilot/inspect.sh) | Download and decrypt evidence locally for authorized review |

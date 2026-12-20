@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from checkpoint import BRANCH, EVIDENCE, FEATURE, REPO, TARGET, git, require
+from evidence import read_result
 
 
 def command():
@@ -26,7 +27,7 @@ def command():
             (results / (name + ".exit")).read_text() == "0" and (results / name).stat().st_size,
             "missing successful evidence",
         )
-    result = json.loads((results / "result.json").read_text())
+    result = read_result(results, revision)
     retro = json.loads((results / "retro.json").read_text())
     require(
         result["outcome"] == retro["outcome"] and result["outcome"]["delivery_accepted"] is True

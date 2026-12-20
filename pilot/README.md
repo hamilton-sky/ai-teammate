@@ -37,7 +37,11 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.1 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
+Feature Flow 0.75.2 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) reminds the planner about whole-delivery acceptance, reproducible stale-response proof and keeping the verdict out of the JSON body. It never parses or edits replies.
+
+The engine corrects at most one redundant field per reply. An empty question without a consultation is omitted. A single identical trailing verdict in the JSON body is removed. All validation runs after correction. Inspect private diagnostics for correction reasons. No additional model call is needed.
+
+A plan must supply exactly three dependent tickets, the five requested criteria, the feature acceptance runner and matching Retro evidence. Approve, resume and publish require the newest plan or execution run on this controller revision. A later failed delivery session closes the old chain. Resume also requires a verified pause with exit 14 or 15.
 
 The controller enables FLOW_CLAUDE_STRUCTURED and FLOW_PLAN_REVISIONS for every producer call. A valid negative draft review permits one revision within the same job. Feature Flow archives the rejected draft and review under state/revision-*.json and requires another independent review before approval. A second rejection or malformed response stops the job. Human approval and publication remain separate decisions.
 

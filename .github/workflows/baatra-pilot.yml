@@ -67,6 +67,17 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+          if [[ "$OPERATION" == approve || "$OPERATION" == resume || "$OPERATION" == publish ]]; then
+            # Do not fork an earlier plan or handoff. Include stopped sessions in the ordering.
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/baatra-pilot.yml/runs?branch=main&head_sha=$GITHUB_SHA&event=workflow_dispatch&per_page=100" |
+              jq -e '
+                [.[].workflow_runs[]
+                  | select(.id != (env.GITHUB_RUN_ID | tonumber) and .actor.login == "hamilton-sky")
+                  | select(.display_title | test("^Baatra (plan|approve|resume) from "))
+                ] | max_by(.run_number) | .id == (env.PRIOR_RUN | tonumber)' >/dev/null ||
+              { echo "Use the latest successful delivery checkpoint. Never fork a stopped session."; exit 1; }
+          fi
           if [[ "$OPERATION" == approve || "$OPERATION" == publish ]]; then
             [[ "$APPROVAL" =~ ^[0-9a-f]{64}$ ]]
           else
