@@ -183,3 +183,12 @@ else:
                 self.assertTrue(grouping_problem(draft))
             spec.write_text("Grouping: tickets Controls depend on state.")
             self.assertEqual(grouping_problem(draft), "")
+
+    def test_named_planner_contract_survives_missing_structured_field(self):
+        text = "Findings\nSTATUS: done\nEVIDENCE: Draft saved\nPLAN: READY"
+        response = {"type": "result", "subtype": "success", "is_error": False, "result": text}
+        self.assertEqual(structured.decode("feature-planner", json.dumps(response)), text)
+        with self.assertRaises(ValueError):
+            structured.decode("feature-planner", json.dumps(dict(response, structured_output={})))
+        with self.assertRaises(ValueError):
+            structured.decode("flow-scout", json.dumps(response))
