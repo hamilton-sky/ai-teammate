@@ -1,0 +1,96 @@
+"""Exercise the real pinned launcher with synthetic replies and no live model calls."""
+
+import json
+import os
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from feature_flow.commands import launch, routing
+
+adapter = Path(__file__).with_name("adapter") / "claude"
+bridge = runpy.run_path(str(adapter))
+facts = {"route": "feature", "scope": ["web/src/App.tsx"], "risk": "normal", "reason": "Three tasks"}
+answer = {"is_error": False, "result": "prose", "structured_output": facts, "usage": {"input_tokens": 5}}
+
+
+class Routing(unittest.TestCase):
+    def test_only_auto_route(self):
+        def args(name, prompt):
+            return ["--agents", json.dumps({name: {"prompt": prompt}}), "--agent", name]
+
+        matches = bridge["is_assessment"]
+        self.assertTrue(matches(args("flow-scout", routing.ASSESS)))
+        self.assertFalse(matches(args("flow-scout", "Read the code for a planner")))
+        self.assertFalse(matches(args("ticket-builder", routing.ASSESS)))
+        self.assertFalse(matches(["--version"]))
+
+    def test_unusable_or_ambiguous_replies_stop(self):
+        for data in [
+            None,
+            "markdown",
+            {},
+            {**facts, "risk": "medium"},
+            {**facts, "scope": "file"},
+            {**facts, "consult": "user"},
+            {**facts, "question": "missing owner"},
+            {**facts, "route": "auto"},
+            {**facts, "_required_route": "quick"},
+        ]:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                bridge["convert"](json.dumps({**answer, "structured_output": data}))
+        with self.assertRaises(ValueError):
+            bridge["convert"](json.dumps({**answer, "is_error": True}))
+        with self.assertRaises(ValueError):
+            bridge["convert"]('{"is_error":false,"is_error":true}')
+        with self.assertRaises(ValueError):
+            bridge["convert"](json.dumps({"is_error": False, "result": json.dumps(facts)}))
+
+    def test_cli_passes_request_and_preserves_usage_and_consultation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "provider"
+            fake.write_text("""#!/usr/bin/env python3
+import sys, json, os
+assert sys.stdin.read() == 'test request'
+if '--json-schema' in sys.argv:
+    assert 'risk' in json.loads(sys.argv[sys.argv.index('--json-schema')+1])['required']
+    print(os.environ['REPLY'])
+else:
+    print("unchanged")
+""")
+            fake.chmod(0o700)
+            request = {**facts, "consult": "user", "question": "Which city?"}
+            env = dict(
+                os.environ,
+                PILOT_CLAUDE=str(fake),
+                PILOT_DIAGNOSTICS=tmp,
+                PATH=str(adapter.parent) + os.pathsep + os.environ["PATH"],
+                REPLY=json.dumps({**answer, "structured_output": request}),
+            )
+            args = [
+                "claude",
+                "-p",
+                "--agent",
+                "flow-scout",
+                "--agents",
+                json.dumps({"flow-scout": {"prompt": routing.ASSESS}}),
+            ]
+            done = subprocess.run(
+                args, env=env, input="test request", capture_output=True, text=True, check=True
+            )
+            reply = launch.Claude.reply(None, done, None)
+            self.assertEqual(routing.assessment(reply), request)
+            self.assertEqual(json.loads(done.stdout)["usage"], answer["usage"])
+            self.assertEqual(json.loads((Path(tmp) / "routing-1.json").read_text())["result"], "prose")
+            env["REPLY"] = "invalid"
+            bad = subprocess.run(
+                args, env=env, input="test request", capture_output=True, text=True, check=False
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual((Path(tmp) / "routing-2.json").read_text().strip(), "invalid")
+            normal = subprocess.check_output(
+                ["claude", "--version"], env=env, input="test request", text=True
+            )
+            self.assertEqual(normal.strip(), "unchanged")
