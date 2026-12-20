@@ -41,8 +41,8 @@ class Routing(unittest.TestCase):
         runner = "plans/discovery-clear-filters-v2/acceptance/run.mjs"
         self.assertIn("Acceptance: node " + runner, adapter.parents[1].joinpath("task.md").read_text())
         scope = list(bridge["ROUTING_SCOPE"])
-        self.assertEqual(len(scope), 9)
-        self.assertEqual(len(set(scope)), 9)
+        self.assertEqual(len(scope), 23)
+        self.assertEqual(len(set(scope)), 23)
         self.assertEqual(scope.count(runner), 1)
         initial = {**facts, "scope": scope, "consult": "tester", "question": "How to prove?"}
         followup = {**facts, "scope": scope}

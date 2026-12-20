@@ -4,19 +4,10 @@
 import json
 import os
 import sys
+from pathlib import Path
 
-ACCEPTANCE = "plans/discovery-clear-filters-v2/acceptance/run.mjs"
-ROUTING_SCOPE = (
-    "web/src/App.tsx",
-    "web/src/Results.tsx",
-    "web/src/discovery-api.ts",
-    "web/src/styles.css",
-    "web/test/filters.test.mjs",
-    "web/test/results.test.mjs",
-    "plans/discovery-clear-filters-v2/spec.md",
-    "plans/discovery-clear-filters-v2/commands.md",
-    ACCEPTANCE,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pilot_scope import ROUTING_SCOPE
 
 
 def add_assessment_scope(args):
@@ -27,7 +18,7 @@ def add_assessment_scope(args):
         index = args.index("--agents") + 1
         definitions = json.loads(args[index])
         definitions[name]["prompt"] += (
-            "\nFor this Baatra pilot use this initial assessment scope, including the required "
+            "\nFor this Baatra pilot use this initial assessment scope (including reserved outputs, not a write grant), including the required "
             "acceptance runner even before it exists and even when asking a consultant: "
             + json.dumps(ROUTING_SCOPE)
             + "\nKeep the same scope after consultation. If other files are required, report "

@@ -7,6 +7,7 @@ import subprocess
 import progress
 from checkpoint import CONTROL, EVIDENCE, FEATURE, STATE, TARGET, clean, git, require
 from evidence import read_result, require_execution, require_handoff, require_plan
+from pilot_scope import checked_task
 
 op = os.environ["OPERATION"]
 prior = os.environ.get("PRIOR_RUN", "")
@@ -40,6 +41,7 @@ def capture(name, *command):
 
 
 def run():
+    task = checked_task()
     require(clean(), "dirty checkout")
     if op == "preflight":
         STATE.mkdir(parents=True)
@@ -61,7 +63,7 @@ def run():
         )
         cmd.extend(["--resume", FEATURE])
     else:
-        cmd.extend(["--feature", FEATURE, "--route", "auto", "--task", (CONTROL / "task.md").read_text()])
+        cmd.extend(["--feature", FEATURE, "--route", "auto", "--task", task])
         if op == "approve":
             digest = os.environ["APPROVAL"]
             require_plan(previous, draft, digest, baseline)
