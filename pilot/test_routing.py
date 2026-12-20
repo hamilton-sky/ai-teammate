@@ -60,6 +60,16 @@ class Routing(unittest.TestCase):
         bridge["explain_plan_contract"](args)
         self.assertEqual(args, original)
 
+    def test_review_evidence_preserves_ticket_and_final_gates(self):
+        from feature_flow.conductor.policy import review
+
+        self.assertFalse(review.unmet("- scope: OK. I reviewed the changed paths."))
+        self.assertTrue(review.unmet("- scope: OK. Files outside scope."))
+        line = "- Acceptance run: 44px target NOT MET for ticket 02, not for this ticket."
+        self.assertFalse(review.unmet(line, pending={"02"}))
+        self.assertTrue(review.unmet(line))
+        self.assertTrue(review.unmet("- Clear filters: NOT MET", pending={"02"}))
+
     def test_only_auto_route(self):
         from unittest.mock import patch
 
