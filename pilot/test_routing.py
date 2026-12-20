@@ -135,3 +135,31 @@ else:
                 ["claude", "--version"], env=env, input="test request", text=True
             )
             self.assertEqual(normal.strip(), "unchanged")
+
+    def test_planner_gets_the_pinned_grouping_format(self):
+        from feature_flow.plan.stories import grouping_problem
+
+        for name in ("feature-planner", "plan-reviewer", "flow-scout", "ticket-builder"):
+            original = {"prompt": "Original role", "tools": ["Read"]}
+            args = ["--agent", name, "--agents", json.dumps({name: original})]
+            bridge["explain_grouping"](args)
+            role = json.loads(args[-1])[name]
+            if name != "feature-planner":
+                self.assertEqual(role, original)
+                continue
+            self.assertEqual(role["tools"], original["tools"])
+            self.assertTrue(role["prompt"].startswith("Original role\n"))
+            self.assertIn("'Grouping: tickets '", role["prompt"])
+            self.assertIn("'Grouping: stories '", role["prompt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            draft = Path(tmp)
+            tasks = draft / "tasks"
+            tasks.mkdir()
+            for number in ("01", "02"):
+                (tasks / f"{number}-task.md").write_text("# Task\nStatus: open\n")
+            spec = draft / "spec.md"
+            for prefix in ("- Grouping: tickets. ", "Grouping: tickets. ", "- Grouping: tickets "):
+                spec.write_text(prefix + "Controls depend on state.")
+                self.assertTrue(grouping_problem(draft))
+            spec.write_text("Grouping: tickets Controls depend on state.")
+            self.assertEqual(grouping_problem(draft), "")
