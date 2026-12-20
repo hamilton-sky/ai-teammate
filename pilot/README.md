@@ -37,7 +37,7 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Automatic routing on Claude Code
 
-The pinned CLI reads Claude's `result` text as a single JSON assessment. The [routing adapter](adapter/claude) requests [structured output](https://code.claude.com/docs/en/headless) only for the exact automatic assessment prompt. It preserves the model, original question, permissions, usage and consultation fields. Other calls, including ordinary planning scouts, execute the installed CLI unchanged. Missing, invalid or ambiguous assessments stop the job. Feature Flow still decides the route.
+The pinned CLI reads Claude's `result` text as a single JSON assessment. The [routing adapter](adapter/claude) requests [structured output](https://code.claude.com/docs/en/headless) only for the exact automatic assessment prompt. It preserves the model, original question, permissions, usage and consultation fields. Other calls, including ordinary planning scouts, execute the installed CLI unchanged. The adapter prefers the structured field. If absent on a successful named-agent response, the entire result must be a single JSON document, optionally inside one JSON code fence. All keys and consultation fields must still validate. Missing, invalid or ambiguous assessments stop the job. Feature Flow still decides the route.
 
 Inspect `private/<run ID>/routing-<n>.json`, its stderr and process exit in the encrypted checkpoint for the original response. Keep the raw provider data private. Never infer the route from prose. The controller change starts a new trial. Do not restore checkpoints across controller revisions.
 

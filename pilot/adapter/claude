@@ -48,7 +48,20 @@ def convert(raw):
     envelope = json.loads(raw, object_pairs_hook=unique)
     if not isinstance(envelope, dict) or envelope.get("is_error") is not False:
         raise ValueError("failed Claude response")
-    facts = envelope.get("structured_output")
+    if "structured_output" in envelope:
+        facts = envelope["structured_output"]
+    elif envelope.get("type") == "result" and envelope.get("subtype") == "success":
+        # Some named-agent sessions return the assessment in result even with --json-schema.
+        # Accept one complete document only. Never extract a JSON fragment from surrounding prose.
+        body = envelope.get("result")
+        if not isinstance(body, str):
+            raise ValueError("missing JSON assessment")
+        lines = body.strip().splitlines()
+        if len(lines) >= 3 and lines[0] == "```json" and lines[-1] == "```":
+            body = "\n".join(lines[1:-1])
+        facts = json.loads(body, object_pairs_hook=unique)
+    else:
+        raise ValueError("missing structured assessment")
     encoded = json.dumps(facts, ensure_ascii=False)
     assessment(encoded)  # Keep the engine's strict validation, including consultation requests.
     props = SCHEMA["properties"]
@@ -75,7 +88,17 @@ def main(args):
     os.environ["PATH"] = os.environ["PATH"].split(os.pathsep, 1)[1]
     if not is_assessment(args):
         os.execv(binary, [binary, *args])
-    # Keep the engine's stdin, read-only tools, hook, role and selected model intact.
+    # Supply the response contract inside the named role as well as on the CLI.
+    index = args.index("--agents") + 1
+    definitions = json.loads(args[index])
+    definitions["flow-scout"]["prompt"] += (
+        "\nReturn ONLY the complete JSON assessment. No prose or Markdown. "
+        "Use consult and question together only for a missing decision. "
+        "If needed, consult is ONE string, never a list. Omit both optional keys otherwise. "
+        "Requirement IDs and explicit alternatives in the task are authoritative. "
+        "Use this JSON Schema: " + json.dumps(SCHEMA)
+    )
+    args[index] = json.dumps(definitions)
     reply = subprocess.run(
         [binary, *args, "--json-schema", json.dumps(SCHEMA)], capture_output=True, check=False
     )
