@@ -24,7 +24,7 @@ Specify these browser fixtures and proof conditions in the spec and relevant tic
 
 - The real Open Now result depends on business hours. Never assume a filtered count. Use Playwright page.route with fixed responses for any filtered count assertion. On the real seeded server assert the city-only query and three approved bnei-brak results after Clear.
 - For idle-reset first enable the action by setting a filter, clear it and observe the city-only request. Then verify the hidden or disabled state and no additional request. A missing action on the untouched baseline must fail. All five criteria are new. Leave the draft acceptance directory absent or empty for the independent tester.
-- Put the latest-search regression in the first failing commit. On a ready filtered page, assert the clear control count before interacting. For each test-first ticket use a separate web/test/*.test.mjs file and an executable check that verifies the exact test-only commit files and replays the same test on that revision and the implementation.
+- Put the latest-search regression in the first failing commit. On a ready filtered page, assert the clear control count before interacting. For each test-first ticket use a separate listed test file under web/test and an executable check that verifies the exact test-only commit files and replays the same test on that revision and the implementation.
 - In 01 and 03 capture the old Playwright search request and immediately register requestfinished and requestfailed listeners for that exact request before triggering Clear. Hold its response until fresh results are visible, then release it. Await completion and a page-side signal tied to processing that response before asserting fresh results remain and no stale row or error appears. Only the guarded control may cancel the old request. The mutant must finish that request and fail the named assertion. A route.fulfill promise, elapsed time or animation frames alone cannot establish completion.
 - Prove the same test fails on the named stale assertion when search guards are disabled only in a disposable copy. In web/src/App.tsx match the cleanup once with the adjacent dependency list below. Remove its return line and the ready and error setSearch signal guards. Preserve getCities and [cityAttempt]. Keep the key check so the loss of the fresh result is observable even if no stale row renders.
 
@@ -36,3 +36,29 @@ return () => request.abort();
 The CI job installs locked dependencies and Playwright Chromium before the session. Use a private copy of those dependencies and an isolated Vite cache in disposable proof trees. No helper should install packages or require registry access. Keep any helpers in web/test as plain .mjs files outside the *.test.mjs glob. Cite a primary documentation URL on the same map.md line as each external API used, including Node 24 test reporter events, path.matchesGlob, git archive, Playwright request events and npm ci if applicable. Include sources for installation and browser prerequisites.
 
 Limit changes to web/src, web/test and the feature plan. No changes to registration, moderation, permissions, public APIs, database schema, dependencies or live services. Never push, open a PR, or change CI or project configuration.
+
+Use this fixed assessment inventory throughout routing and consultation. Existing suites are reference files. Use the numbered ticket filenames below. Reserve clear-filters.test.mjs for 01, clear-filters-a11y.test.mjs for 02 and clear-filters-integration.test.mjs for 03. Use the listed proof helpers only as needed. All acceptance files are reserved for the independent tester after approval. Listing a path does not require creating it or grant write access.
+
+Scope: web/src/App.tsx
+Scope: web/src/Results.tsx
+Scope: web/src/discovery-api.ts
+Scope: web/src/styles.css
+Scope: web/test/filters.test.mjs
+Scope: web/test/results.test.mjs
+Scope: web/test/clear-filters.test.mjs
+Scope: web/test/clear-filters-a11y.test.mjs
+Scope: web/test/clear-filters-integration.test.mjs
+Scope: web/test/prove-red.mjs
+Scope: web/test/stale-proof.mjs
+Scope: web/test/proof-lib.mjs
+Scope: plans/discovery-clear-filters-v2/spec.md
+Scope: plans/discovery-clear-filters-v2/commands.md
+Scope: plans/discovery-clear-filters-v2/map.md
+Scope: plans/discovery-clear-filters-v2/learnings.md
+Scope: plans/discovery-clear-filters-v2/tasks/01-clear-filters-state-and-query.md
+Scope: plans/discovery-clear-filters-v2/tasks/02-accessible-clear-control.md
+Scope: plans/discovery-clear-filters-v2/tasks/03-stale-responses-browser-integration.md
+Scope: plans/discovery-clear-filters-v2/acceptance/acceptance_criteria.test.mjs
+Scope: plans/discovery-clear-filters-v2/acceptance/edge_cases.test.mjs
+Scope: plans/discovery-clear-filters-v2/acceptance/harness.mjs
+Scope: plans/discovery-clear-filters-v2/acceptance/run.mjs
