@@ -26,6 +26,11 @@ def explain_plan_contract(args):
         "pass on the intended revision and fail specifically on stale behavior when the relevant "
         "guards are disabled in a separate disposable copy outside the repository. Specify the "
         "exact temporary changes and expected failure. Keep the real checkout and checks intact."
+        "\nResponse format: use the required JSON object. Keep body to a short factual summary "
+        "of the draft and dependencies. Put all engineering decisions in engineering. "
+        "Use verdict as the only place for the final PLAN line. Never repeat the footer "
+        "inside body, even in an example. Check for duplicate decision lines before sending. "
+        "Report the actual status and preserve every question, risk or blocker."
     )
     args[index] = json.dumps(definitions)
 
