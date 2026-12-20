@@ -53,6 +53,11 @@ class Evidence(unittest.TestCase):
                 "delivery_accepted": False,
             },
             "obligations": {
+                "route": "careful",
+                "reviewers": 2,
+                "base_gate": True,
+                "gate_full": True,
+                "existing_criteria": [],
                 "criteria": sorted(CRITERIA),
                 "lanes": 1,
                 "tickets_per_session": 1,
@@ -95,6 +100,32 @@ class Evidence(unittest.TestCase):
                 self.approve()
         (self.tasks / "03-work.md").unlink()
         self.plan["approved_scope"].pop()
+        with self.assertRaises(SystemExit):
+            self.approve()
+
+    def test_approval_requires_careful_and_new_independent_criteria(self):
+        from unittest.mock import patch
+
+        policy = self.plan["obligations"]
+        for key, value in (
+            ("route", "feature"),
+            ("base_gate", False),
+            ("gate_full", False),
+            ("reviewers", 1),
+            ("existing_criteria", ["idle-reset"]),
+        ):
+            with self.subTest(key=key), patch.dict(policy, {key: value}), self.assertRaises(SystemExit):
+                self.approve()
+        suite = self.draft / "acceptance"
+        suite.mkdir()
+        self.approve()
+        runner = suite / "run.mjs"
+        runner.write_text("// prefilled")
+        with self.assertRaises(SystemExit):
+            self.approve()
+        runner.unlink()
+        with self.config.open("a") as file:
+            file.write("Acceptance existing: idle-reset\n")
         with self.assertRaises(SystemExit):
             self.approve()
 

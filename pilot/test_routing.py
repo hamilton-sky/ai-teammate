@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 from feature_flow.commands import launch, routing, structured
-from feature_flow.verify import execution, floorguard, proof
 
 adapter = Path(__file__).with_name("adapter") / "claude"
 bridge = runpy.run_path(str(adapter))
@@ -42,6 +41,8 @@ class Routing(unittest.TestCase):
         runner = "plans/discovery-clear-filters-v2/acceptance/run.mjs"
         self.assertIn("Acceptance: node " + runner, adapter.parents[1].joinpath("task.md").read_text())
         scope = list(bridge["ROUTING_SCOPE"])
+        self.assertEqual(len(scope), 9)
+        self.assertEqual(len(set(scope)), 9)
         self.assertEqual(scope.count(runner), 1)
         initial = {**facts, "scope": scope, "consult": "tester", "question": "How to prove?"}
         followup = {**facts, "scope": scope}
@@ -50,14 +51,18 @@ class Routing(unittest.TestCase):
             with self.assertRaises(ValueError):
                 routing.reconcile({**initial, "scope": [p for p in scope if p != runner]}, followup, root)
             self.assertEqual(routing.reconcile(initial, followup, root)["route"], "careful")
-            for changed in (scope[:-1], scope + ["web/src/Register.tsx"], scope + [".github/workflows/x.yml"]):
+            for changed in (
+                scope[:-1],
+                scope + ["web/src/Register.tsx"],
+                scope + [".github/workflows/x.yml"],
+            ):
                 with self.assertRaises(ValueError):
                     routing.reconcile(initial, {**followup, "scope": changed}, root)
 
     def test_nonrouting_scout_is_unchanged(self):
         args = ["--agent", "flow-scout", "--agents", "{}"]
         original = args.copy()
-        bridge["explain_plan_contract"](args)
+        bridge["add_assessment_scope"](args)
         self.assertEqual(args, original)
 
     def test_review_evidence_preserves_ticket_and_final_gates(self):
@@ -171,16 +176,7 @@ else:
             )
             self.assertEqual(normal.strip(), "unchanged")
 
-    def test_planner_keeps_delivery_acceptance_separate_and_proof_replayable(self):
-        name = "feature-planner"
-        definition = {name: {"prompt": "Plan", "model": "sonnet", "tools": ["Read", "Write"]}}
-        args = ["--agents", json.dumps(definition), "--agent", name]
-        bridge["explain_plan_contract"](args)
-        changed = json.loads(args[1])
-        prompt = changed[name].pop("prompt")
-        self.assertEqual(changed[name], {"model": "sonnet", "tools": ["Read", "Write"]})
-        self.assertIn("commands.md only", prompt)
-        self.assertIn("verdict as the only place", prompt)
+    def test_pinned_decoder_only_repairs_one_unambiguous_duplicate(self):
         invalid = {
             "body": "Summary\nPLAN: READY",
             "status": "done",
@@ -199,81 +195,45 @@ else:
             structured.decode(
                 "feature-planner", json.dumps({"is_error": False, "structured_output": invalid})
             )
-        self.assertIn("Do not repeat that runner in ticket headers or ticket checks", prompt)
-        self.assertIn("failing test commit before implementation", prompt)
-        self.assertIn("reproducible proof in Done when", prompt)
-        self.assertIn("fail specifically on stale behavior", prompt)
-        self.assertIn("separate disposable copy outside the repository", prompt)
 
-    def test_proof_guidance_survives_independent_review_and_verification(self):
-        for name in ("feature-planner", "plan-reviewer"):
+    def test_planner_and_reviewer_are_passed_through_unchanged(self):
+        for name in ("feature-planner", "plan-reviewer", "ticket-builder", "ticket-reviewer", "flow-tester"):
             with self.subTest(name=name):
-                original = {"prompt": "Original role", "tools": ["Read"], "model": "inherit"}
-                args = ["--agent", name, "--agents", json.dumps({name: original})]
-                bridge["explain_plan_contract"](args)
-                role = json.loads(args[-1])[name]
-                prompt = role.pop("prompt")
-                self.assertEqual(role, {"tools": ["Read"], "model": "inherit"})
-                self.assertTrue(prompt.startswith("Original role\n"))
-                if name == "plan-reviewer":
-                    self.assertIn("concrete correction", prompt)
-                    self.assertIn("Stay read-only", prompt)
-                    self.assertNotIn("final PLAN line", prompt)
-                check = proof.Check("node web/test/prove-red.mjs 01", 0, ("RED-PROOF 01 OK",))
-                self.assertEqual(proof.checks_in("## Done when\n" + prompt), [check])
-                self.assertFalse(execution.problem(check.prints[0]))
-                self.assertIn("git diff-tree --no-commit-id --name-only --no-renames -r", prompt)
-                self.assertIn("assert the clear control count", prompt)
-                self.assertIn("test(discovery-clear-filters-v2): 01 failing test", prompt)
-                for path in ("web/test/prove-red.mjs", "web/test/stale-proof.mjs"):
-                    self.assertIn(path, prompt)
-                    self.assertTrue(floorguard.BUILT_IN.is_test(path))
-                    self.assertFalse(Path(path).match("*.test.mjs"))
+                role = {"prompt": "Original role", "tools": ["Read"], "model": "inherit"}
+                args = ["--agent", name, "--agents", json.dumps({name: role}), "--json-schema", "{}"]
+                original = args.copy()
+                bridge["add_assessment_scope"](args)
+                self.assertEqual(args, original)
+
+    def test_browser_task_names_the_project_bar_and_five_new_requirements(self):
+        from evidence import CRITERIA
+
+        task = adapter.parents[1].joinpath("task.md").read_text()
+        lines = task.splitlines()
+        ids = [line.split()[1] for line in lines if line.startswith("Requirement: ")]
+        self.assertCountEqual(ids, CRITERIA)
+        self.assertEqual(lines.count("Draft checks: browser"), 1)
+        for mode in ("build", "test", "typecheck", "lint", "test:web", "smoke"):
+            self.assertIn("- node plans/discovery/verify.mjs " + mode, lines)
+        self.assertIn("first enable the action", task)
+        self.assertIn("before triggering Clear", task)
+        self.assertIn("requestfinished and requestfailed", task)
+        self.assertIn("page.route with fixed responses", task)
+        self.assertIn("private copy", task)
+        self.assertIn("map.md", task)
 
     def test_search_anchor_preserves_city_cleanup(self):
+        task = adapter.parents[1].joinpath("task.md").read_text()
+        anchor = task.split("```tsx\n")[1].split("\n```")[0]
         cleanup = "return () => request.abort();"
         city = cleanup + "\n  }, [cityAttempt]);"
         search = cleanup + "\n  }, [city, category, q, openNow, key]);"
         source = city + "\n" + search
-        anchor = bridge["SEARCH_CLEANUP"]
         self.assertEqual(source.count(cleanup), 2)
         self.assertEqual(source.count(anchor), 1)
         mutated = source.replace(anchor, anchor.removeprefix(cleanup))
         self.assertIn(city, mutated)
         self.assertEqual(mutated.count(cleanup), 1)
-
-    def test_planner_gets_the_pinned_grouping_format(self):
-        from feature_flow.plan.stories import grouping_problem
-
-        for name in ("feature-planner", "flow-scout", "ticket-builder"):
-            original = {"prompt": "Original role", "tools": ["Read"]}
-            args = ["--agent", name, "--agents", json.dumps({name: original})]
-            bridge["explain_plan_contract"](args)
-            role = json.loads(args[-1])[name]
-            if name != "feature-planner":
-                self.assertEqual(role, original)
-                continue
-            self.assertEqual(role["tools"], original["tools"])
-            self.assertTrue(role["prompt"].startswith("Original role\n"))
-            from unittest.mock import patch
-
-            with patch.dict(os.environ, FLOW_CLAUDE_STRUCTURED="1"):
-                structured.configure(name, role, args)
-            self.assertIn("Grouping: tickets ", role["prompt"])
-            self.assertIn("Grouping: stories ", role["prompt"])
-        with tempfile.TemporaryDirectory() as tmp:
-            draft = Path(tmp)
-            tasks = draft / "tasks"
-            tasks.mkdir()
-            for number in ("01", "02"):
-                (tasks / f"{number}-task.md").write_text("# Task\nStatus: open\n")
-            spec = draft / "spec.md"
-            for prefix in ("- Grouping: tickets. ", "Grouping: stories, ", "- Grouping: tickets "):
-                spec.write_text(prefix + "Controls depend on state.")
-                self.assertTrue(grouping_problem(draft))
-            for prefix in ("Grouping: tickets ", "Grouping: tickets. ", "Grouping: tickets, not stories, because "):
-                spec.write_text(prefix + "Controls depend on state.")
-                self.assertEqual(grouping_problem(draft), "")
 
     def test_named_planner_contract_survives_missing_structured_field(self):
         text = "Findings\nSTATUS: done\nEVIDENCE: Draft saved\nPLAN: READY"

@@ -8,8 +8,31 @@ Requirement: rtl-access Support keyboard operation and 320px mobile layouts in b
 
 Exercise the enabled action by keyboard in both views. After clearing, a hidden or natively disabled button need not retain focus. Verify keyboard navigation can continue to an enabled control with visible focus. Verify no extra request. Do not force a click on a disabled control or require the previously focused input to keep focus after that pointer action.
 
-Plan three dependent tickets for state and query behavior, accessible controls, and stale responses with browser integration. Use standalone tickets in Careful mode. Explain each dependency. In spec.md start one unbulleted line with `Grouping: tickets ` followed by the reason. Use only comma-separated paths in Touches fields. Put annotations such as (new) in the body. Use an independent tester. Copy the project checks from .github/ai-teammate/commands.md into the draft commands.md and add the selected mode. Require Acceptance: node plans/discovery-clear-filters-v2/acceptance/run.mjs and name all five IDs on the Acceptance criteria line. Follow the existing acceptance runner conventions. Keep the older suites intact.
+Draft checks: browser
+Plan exactly three dependent standalone tickets in Careful mode. Ticket 01 covers state and queries, 02 accessible controls and 03 stale responses and browser integration. Explain their dependencies and why ticket 03 carries the full project checks within the three-ticket limit. Copy .github/ai-teammate/commands.md checks unchanged into the draft commands.md and add the selected mode. Require Acceptance: node plans/discovery-clear-filters-v2/acceptance/run.mjs and all five IDs on the Acceptance criteria line. Use the independent tester and keep the older suites intact.
 
-Make the proof reproducible from Git after a fresh runner restores a handoff. For each test-first ticket, include an executable Done when check that verifies the test-only commit's exact files and reruns the same test against that revision and the implementation. Use named assertions on a ready page. A timeout, a setup error or a note in the Answer cannot prove a regression. Put the latest-search test in the first failing commit and also demonstrate that it catches stale results when the search guards alone are removed in a disposable copy. Preserve city loading. List builder proof helpers in Touches under web/test with plain .mjs filenames outside the *.test.mjs glob. The independent tester owns the feature acceptance directory.
+Include each of these commands in ticket 03's executable Done when checks, with the expected successful result.
+
+- node plans/discovery/verify.mjs build
+- node plans/discovery/verify.mjs test
+- node plans/discovery/verify.mjs typecheck
+- node plans/discovery/verify.mjs lint
+- node plans/discovery/verify.mjs test:web
+- node plans/discovery/verify.mjs smoke
+
+Specify these browser fixtures and proof conditions in the spec and relevant tickets.
+
+- The real Open Now result depends on business hours. Never assume a filtered count. Use Playwright page.route with fixed responses for any filtered count assertion. On the real seeded server assert the city-only query and three approved bnei-brak results after Clear.
+- For idle-reset first enable the action by setting a filter, clear it and observe the city-only request. Then verify the hidden or disabled state and no additional request. A missing action on the untouched baseline must fail. All five criteria are new. Leave the draft acceptance directory absent or empty for the independent tester.
+- Put the latest-search regression in the first failing commit. On a ready filtered page, assert the clear control count before interacting. For each test-first ticket use a separate web/test/*.test.mjs file and an executable check that verifies the exact test-only commit files and replays the same test on that revision and the implementation.
+- In 01 and 03 capture the old Playwright search request and immediately register requestfinished and requestfailed listeners for that exact request before triggering Clear. Hold its response until fresh results are visible, then release it. Await completion and a page-side signal tied to processing that response before asserting fresh results remain and no stale row or error appears. Only the guarded control may cancel the old request. The mutant must finish that request and fail the named assertion. A route.fulfill promise, elapsed time or animation frames alone cannot establish completion.
+- Prove the same test fails on the named stale assertion when search guards are disabled only in a disposable copy. In web/src/App.tsx match the cleanup once with the adjacent dependency list below. Remove its return line and the ready and error setSearch signal guards. Preserve getCities and [cityAttempt]. Keep the key check so the loss of the fresh result is observable even if no stale row renders.
+
+```tsx
+return () => request.abort();
+  }, [city, category, q, openNow, key]);
+```
+
+The CI job installs locked dependencies and Playwright Chromium before the session. Use a private copy of those dependencies and an isolated Vite cache in disposable proof trees. No helper should install packages or require registry access. Keep any helpers in web/test as plain .mjs files outside the *.test.mjs glob. Cite a primary documentation URL on the same map.md line as each external API used, including Node 24 test reporter events, path.matchesGlob, git archive, Playwright request events and npm ci if applicable. Include sources for installation and browser prerequisites.
 
 Limit changes to web/src, web/test and the feature plan. No changes to registration, moderation, permissions, public APIs, database schema, dependencies or live services. Never push, open a PR, or change CI or project configuration.
