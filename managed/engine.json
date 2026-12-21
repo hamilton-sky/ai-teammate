@@ -1,0 +1,6 @@
+{
+  "executable": "feature-flow",
+  "version": "0.75.11",
+  "wheel": "https://files.pythonhosted.org/packages/6d/91/75c804e2ba97f4b8b11e9e4509fd56e11ee1f2c69ee806863203fc9d47d8/feature_flow_cli-0.75.11-py3-none-any.whl",
+  "sha256": "e71cd85fa2053c7937775d05df7da5222da4705b4822b2f9d642eccaad6b07a1"
+}

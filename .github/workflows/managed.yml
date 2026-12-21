@@ -1,0 +1,310 @@
+# Managed AI teammate: an opt-in, manual path for any target with a reviewed policy in
+# managed/targets/<repo>.json. The delivery engine owns routing, planning, scheduling,
+# verification, retries and reports. This workflow only supplies trusted inputs, credentials,
+# a workspace, operator decisions, encrypted checkpoints, the target's CI and a draft PR.
+#
+#   plan     start a delivery for a task; expect an approval pause (exit 10)
+#   approve  repeat the saved task with the reviewed digest (prior_run = the plan run)
+#   resume   continue after a time or ticket handoff (prior_run = the newest delivery run)
+#   publish  verify the final receipt, push the exact commit, require CI, open or reuse a draft
+#
+# Required settings (documented in docs/managed.md, never provisioned here):
+#   variable TEAMMATE_CHECKPOINT_RECIPIENT  age public key for managed checkpoints (not the pilot's)
+#   environment ai-teammate-managed         secrets TEAMMATE_CHECKPOINT_KEY, CLAUDE_CODE_OAUTH_TOKEN
+#   environment ai-teammate-publish         secret TEAMMATE_CHECKPOINT_KEY, required reviewer
+#   secrets TEAMMATE_APP_ID, TEAMMATE_APP_PRIVATE_KEY (read token for setup, write token for publish)
+name: AI teammate (managed)
+run-name: managed ${{ inputs.operation }} ${{ github.repository_owner }}/${{ inputs.repo }} ${{ inputs.feature }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        options: [plan, approve, resume, publish]
+        default: plan
+        description: Only plan, approve and resume start the engine with Claude
+      repo:
+        type: string
+        required: true
+        description: Target repository name with a policy in managed/targets/
+      feature:
+        type: string
+        required: true
+        description: Feature name; the work branch is ai/<feature>
+      task:
+        type: string
+        description: For plan only. Later steps reuse the saved task.
+      prior_run:
+        type: string
+        description: Newest previous run ID of this delivery (approve, resume, publish)
+      approval:
+        type: string
+        description: Independently reviewed plan digest (approve, and publish of a plan)
+      reviewed:
+        type: string
+        description: For publish only, space-separated REVISION DELIVERY_ID ATTEMPT TICKET...
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-${{ inputs.repo }}-${{ inputs.feature }}
+  cancel-in-progress: false
+
+env:
+  OPERATION: ${{ inputs.operation }}
+  TARGET_NAME: ${{ inputs.repo }}
+  FEATURE: ${{ inputs.feature }}
+  PRIOR_RUN: ${{ inputs.prior_run }}
+  APPROVAL: ${{ inputs.approval }}
+  REVIEWED: ${{ inputs.reviewed }}
+  MANAGED_WORK: ${{ github.workspace }}/work
+  CHECKPOINT_ARCHIVE: ${{ github.workspace }}/checkpoint.age
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      name: ${{ steps.check.outputs.name }}
+      base: ${{ steps.check.outputs.base }}
+      node: ${{ steps.check.outputs.node }}
+      has-setup: ${{ steps.check.outputs.has_setup }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: control
+          persist-credentials: false
+      - name: List earlier managed runs for lineage
+        if: inputs.operation != 'plan'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/managed.yml/runs?branch=main&event=workflow_dispatch&per_page=100" |
+            jq '[.[].workflow_runs[]]' > "$RUNNER_TEMP/runs.json"
+          echo "PRIOR_RUNS=$RUNNER_TEMP/runs.json" >> "$GITHUB_ENV"
+      - name: Check operator, inputs, policy and lineage
+        id: check
+        env:
+          TASK: ${{ inputs.task }}
+        working-directory: control
+        run: python3 -m managed validate
+
+  source:
+    # Plan only: a read-only App token fetches the base in a job that runs no target code.
+    needs: validate
+    if: inputs.operation == 'plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        id: app
+        with:
+          app-id: ${{ secrets.TEAMMATE_APP_ID }}
+          private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ needs.validate.outputs.name }}
+          permission-contents: read
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository_owner }}/${{ needs.validate.outputs.name }}
+          ref: ${{ needs.validate.outputs.base }}
+          token: ${{ steps.app.outputs.token }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Encrypt the base history
+        env:
+          RECIPIENT: ${{ vars.TEAMMATE_CHECKPOINT_RECIPIENT }}
+          BASE: ${{ needs.validate.outputs.base }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz -o age.tar.gz
+          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | sha256sum -c -
+          tar xzf age.tar.gz age/age
+          git -C source bundle create "$RUNNER_TEMP/source.bundle" HEAD
+          age/age -r "$RECIPIENT" -o source.age "$RUNNER_TEMP/source.bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: source
+          path: source.age
+          retention-days: 1
+          if-no-files-found: error
+
+  produce:
+    # Unprivileged producer: Claude credentials only. No App key, no GitHub write token.
+    needs: [validate, source]
+    if: always() && needs.validate.result == 'success' && inputs.operation != 'publish' && (needs.source.result == 'success' || needs.source.result == 'skipped')
+    runs-on: ubuntu-24.04
+    environment: ai-teammate-managed
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install age and the pinned engine
+        working-directory: control
+        run: bash managed/install-tools.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.operation == 'plan'
+        with:
+          name: source
+      - name: Start the work branch from the encrypted base
+        if: inputs.operation == 'plan'
+        env:
+          CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
+        run: |
+          printf '%s\n' "$CHECKPOINT_KEY" | age -d -i - -o "$RUNNER_TEMP/source.bundle" source.age
+          rm source.age
+          git clone --quiet "$RUNNER_TEMP/source.bundle" "$MANAGED_WORK/target"
+          git -C "$MANAGED_WORK/target" remote remove origin
+          git -C "$MANAGED_WORK/target" switch --quiet -c "ai/$FEATURE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.operation != 'plan'
+        with:
+          name: checkpoint
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prior_run }}
+      - name: Restore and check the prior checkpoint
+        if: inputs.operation != 'plan'
+        env:
+          CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
+        run: |
+          git init --quiet "$MANAGED_WORK/target"
+          cd control && python -m managed restore
+      - name: Identify commits
+        working-directory: work/target
+        run: |
+          git config user.name 'AI teammate'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.validate.outputs.node != ''
+        with:
+          node-version: ${{ needs.validate.outputs.node }}
+          package-manager-cache: false
+      - name: Run the reviewed target setup without credentials
+        if: needs.validate.outputs.has-setup == 'true'
+        working-directory: control
+        run: python -m managed setup
+      - name: Install the pinned launcher
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.346 --no-audit --no-fund
+          feature-flow install --user --agent claude
+      - name: Run one engine session
+        id: session
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TASK: ${{ inputs.task }}
+        working-directory: control
+        run: python -m managed produce
+      - name: Encrypt the private checkpoint, including stops
+        id: seal
+        if: always() && steps.session.outcome != 'skipped'
+        env:
+          CHECKPOINT_RECIPIENT: ${{ vars.TEAMMATE_CHECKPOINT_RECIPIENT }}
+        working-directory: control
+        run: python -m managed seal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.seal.outcome == 'success'
+        with:
+          name: checkpoint
+          path: checkpoint.age
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  verify:
+    # Evidence verification: no write token, no target setup, no network side effects.
+    needs: validate
+    if: inputs.operation == 'publish'
+    runs-on: ubuntu-24.04
+    environment: ai-teammate-managed
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install age and the pinned engine
+        working-directory: control
+        run: bash managed/install-tools.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: checkpoint
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prior_run }}
+      - name: Restore and verify the terminal receipt without credentials
+        env:
+          CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
+        run: |
+          git init --quiet "$MANAGED_WORK/target"
+          cd control && python -m managed restore
+          python -m managed verify
+
+  publish:
+    # Explicitly authorized publisher: never installs target dependencies or runs project code.
+    needs: [validate, verify]
+    runs-on: ubuntu-24.04
+    environment: ai-teammate-publish
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install age and the pinned engine
+        working-directory: control
+        run: bash managed/install-tools.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: checkpoint
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prior_run }}
+      - name: Restore the reviewed commit
+        env:
+          CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
+        run: |
+          git init --quiet "$MANAGED_WORK/target"
+          cd control && python -m managed restore
+      - name: Issue a short-lived write token for this target only
+        id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TEAMMATE_APP_ID }}
+          private-key: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ needs.validate.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-actions: read
+      - name: Push the exact commit, require its CI, open or reuse the draft
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+          cd control && python -m managed publish

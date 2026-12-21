@@ -1,0 +1,17 @@
+{
+  "repository": "OWNER/REPO",
+  "base": "main",
+  "setup": "npm ci",
+  "node": "24",
+  "checks": ["CI"],
+  "pr_checks": [],
+  "wait_minutes": 30,
+  "paths": ["src/*", "test/*", "docs/*"],
+  "flow": {
+    "FLOW_TICKETS_PER_SESSION": "1",
+    "FLOW_DRIVE_MINUTES": "60",
+    "FLOW_GATE_TIMEOUT": "8",
+    "FLOW_CLAUDE_STRUCTURED": "1"
+  },
+  "quick_publication": false
+}
