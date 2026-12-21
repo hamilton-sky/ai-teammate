@@ -45,7 +45,7 @@ For local checkpoint tests, put age and age-keygen 1.4 on PATH and use `python3 
 
 ## Claude planning and recovery
 
-Feature Flow 0.75.10 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. The planner may introduce one terminal JSON block with a short explanation. Feature Flow keeps that explanation in the findings. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) supplies the nine initial assessment paths only to the structured routing scout. It passes planner, reviewer, builder and tester prompts through unchanged and never parses or edits replies. The [task](task.md) defines the Baatra-specific requirements.
+Feature Flow 0.75.11 owns Claude response validation. The controller installs the published wheel by URL and SHA-256. The planner may introduce one terminal JSON block with a short explanation. Feature Flow keeps that explanation in the findings. Routing requires JSON. When a successful named planner, builder or reviewer omits structured output, its complete role footer must pass the original and structured checks. The [pilot adapter](adapter/claude) supplies the nine initial assessment paths only to the structured routing scout. It passes planner, reviewer, builder and tester prompts through unchanged and never parses or edits replies. The [task](task.md) defines the Baatra-specific requirements.
 
 The engine corrects at most one redundant field per reply. An empty question without a consultation is omitted. A single identical trailing verdict in the JSON body is removed. Alternatively, one overlong informational reason may use a short sentence in the notice while retaining its full explanation in the reply. All validation runs after correction. Inspect private diagnostics for correction reasons. No additional model call is needed.
 
@@ -58,6 +58,8 @@ Preflight and each session compare the task’s Scope lines with the fixed inven
 Inspect private/&lt;run ID&gt;/response-*.json inside the encrypted checkpoint for automatic routing diagnostics and rejected JSON responses. Keep these files private. Start a new trial after a controller upgrade and never reuse checkpoints from a different controller revision.
 
 With the pinned Feature Flow wheel and age 1.4 on PATH, run `python3 -B -m unittest discover -s pilot` from the controller root. Tests use disposable keys and a local provider fixture.
+
+Before implementation, a missing control should fail an observed count assertion on a ready page. Feature Flow can recognize an indented appearance assertion under a named failed case when a matching zero-versus-one assertion and both structured reports corroborate it. Browser, network and runner interruptions still stop verification. The offline rehearsal includes this baseline failure and requires a clean final pass.
 
 ### Offline controller rehearsal
 
