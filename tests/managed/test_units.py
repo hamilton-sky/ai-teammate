@@ -117,7 +117,8 @@ class Policy(unittest.TestCase):
 
     def test_valid_policy_gets_safe_engine_defaults(self):
         value = policy.validate(self.good(), "owner", "target")
-        self.assertEqual(value["flow"]["FLOW_ON_REPLAN"], "stop")
+        self.assertEqual(value["engine"]["SKYWRIGHTS_UNATTENDED"], "1")
+        self.assertFalse(any(k.startswith("FLOW_") for k in value["engine"]))
         self.assertFalse(value["quick_publication"])
         self.assertEqual(value["base"], "main")
 
@@ -128,20 +129,25 @@ class Policy(unittest.TestCase):
             "no checks": {"checks": []},
             "check injection": {"checks": ["CI\n::set-output"]},
             "workflow paths": {"paths": [".github/workflows/*"]},
-            "engine state": {"paths": [".feature-flow/state/*"]},
+            "engine state": {"paths": [".skywrights/state/*"]},
+            "old engine state": {"paths": [".feature-flow/state/*"]},
+            "old flow key": {"flow": {}},
             "traversal": {"paths": ["src/../../etc"]},
             "everything": {"paths": ["**"]},
             "absolute": {"paths": ["/etc/passwd"]},
             "leading wildcard": {"paths": ["*/.github/x"]},
-            "repair auto": {"flow": {"FLOW_ON_REPAIR": "auto"}},
-            "ask anyone": {"flow": {"FLOW_ON_ASK_USER": "agent"}},
+            "repair auto": {"engine": {"SKYWRIGHTS_ON_REPAIR": "auto"}},
+            "ask anyone": {"engine": {"SKYWRIGHTS_ON_ASK_USER": "agent"}},
+            "old name": {"engine": {"FLOW_ON_ASK_USER": "po"}},
+            "unattended off": {"engine": {"SKYWRIGHTS_UNATTENDED": "0"}},
             "zero sessions": {"max_sessions": 0},
             "too many sessions": {"max_sessions": 9},
             "sessions string": {"max_sessions": "4"},
             "auto publish string": {"auto_publish": "yes"},
-            "replan": {"flow": {"FLOW_ON_REPLAN": "auto"}},
-            "unknown setting": {"flow": {"FLOW_TRUST": "x"}},
-            "two lanes": {"flow": {"FLOW_LANES": "2"}},
+            "replan is gone": {"engine": {"FLOW_ON_REPLAN": "stop"}},
+            "unknown setting": {"engine": {"SKYWRIGHTS_TRUST": "x"}},
+            "lanes are gone": {"engine": {"FLOW_LANES": "1"}},
+            "tickets per session are gone": {"engine": {"FLOW_TICKETS_PER_SESSION": "1"}},
             "base traversal": {"base": "main..x"},
             "quick string": {"quick_publication": "yes"},
             "wait": {"wait_minutes": 0},
@@ -154,13 +160,20 @@ class Policy(unittest.TestCase):
 
     def test_unattended_choices_are_opt_in(self):
         value = policy.validate(self.good(), "owner", "target")
-        self.assertEqual((value["flow"]["FLOW_ON_ASK_USER"], value["flow"]["FLOW_ON_REPAIR"]), ("stop", "stop"))
+        self.assertEqual((value["engine"]["SKYWRIGHTS_ON_ASK_USER"], value["engine"]["SKYWRIGHTS_ON_REPAIR"]),
+                         ("stop", "stop"))
         self.assertEqual((value["max_sessions"], value["auto_publish"]), (4, False))
-        trusted = policy.validate(self.good(flow={"FLOW_ON_ASK_USER": "po", "FLOW_ON_REPAIR": "allow"},
+        trusted = policy.validate(self.good(engine={"SKYWRIGHTS_ON_ASK_USER": "po", "SKYWRIGHTS_ON_REPAIR": "allow"},
                                             max_sessions=8, auto_publish=True), "owner", "target")
-        self.assertEqual((trusted["flow"]["FLOW_ON_ASK_USER"], trusted["flow"]["FLOW_ON_REPAIR"]), ("po", "allow"))
-        self.assertEqual(trusted["flow"]["FLOW_ON_REPLAN"], "stop", "a re-plan always needs a person")
+        self.assertEqual((trusted["engine"]["SKYWRIGHTS_ON_ASK_USER"], trusted["engine"]["SKYWRIGHTS_ON_REPAIR"]),
+                         ("po", "allow"))
         self.assertEqual((trusted["max_sessions"], trusted["auto_publish"]), (8, True))
+
+    def test_old_engine_settings_on_the_runner_are_refused(self):
+        policy.require_no_legacy_settings({"PATH": "/bin", "SKYWRIGHTS_HOME": "/x"})
+        for name in ("FLOW_LANES", "FEATURE_FLOW_HOME"):
+            with self.subTest(name), self.assertRaises(ContractError):
+                policy.require_no_legacy_settings({name: "1"})
 
     def test_policy_file_must_match_the_repository_name(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -174,7 +187,7 @@ class Policy(unittest.TestCase):
         patterns = ["src/*", "docs/*"]
         self.assertTrue(policy.allowed("src/a/b.ts", patterns))
         for path in (".github/workflows/ci.yml", "src/../.github/x", "src/.github/workflows/x.yml",
-                     ".feature-flow/state/x", "README.md", ".gitmodules"):
+                     ".skywrights/state/x", ".feature-flow/state/x", "README.md", ".gitmodules"):
             self.assertFalse(policy.allowed(path, patterns), path)
 
 
@@ -314,7 +327,7 @@ class Checkpoint(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "x"], cwd=self.repo,
                        check=True)
         self.head = checkpoint.git(self.repo, "rev-parse", "HEAD")
-        state = self.repo / ".feature-flow" / "state"
+        state = self.repo / ".skywrights" / "state"
         state.mkdir(parents=True)
         (state / ".gitignore").write_text("*\n")
         (state / "log").write_text("log\n")
@@ -337,7 +350,7 @@ class Checkpoint(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(fresh)], check=True)
         checkpoint.restore_history(unpacked=self.tmp / "out", target=fresh, saved=opened, branch="ai/widget")
         self.assertEqual(checkpoint.git(fresh, "rev-parse", "HEAD"), self.head)
-        self.assertEqual((fresh / ".feature-flow/state/latest").read_text(), "log\n")
+        self.assertEqual((fresh / ".skywrights/state/latest").read_text(), "log\n")
 
     def test_tampered_ciphertext_and_wrong_key(self):
         archive = self.sealed()
@@ -386,7 +399,7 @@ class Unattended(unittest.TestCase):
         def __init__(self, sessions, deadline="", drive="60", max_sessions=4):
             self.sessions = sessions
             self.env = {"MANAGED_DEADLINE": deadline} if deadline else {}
-            self.policy = {"max_sessions": max_sessions, "flow": {"FLOW_DRIVE_MINUTES": drive}}
+            self.policy = {"max_sessions": max_sessions, "engine": {"SKYWRIGHTS_DRIVE_MINUTES": drive}}
 
     def test_another_session_needs_room_in_sessions_and_time(self):
         now = 1_000_000

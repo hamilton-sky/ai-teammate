@@ -4,7 +4,7 @@ Pending until a trusted local build exists. Supply it explicitly:
 
     SKYWRIGHTS_WHEEL=/path/to/skywrights-X-py3-none-any.whl \
     SKYWRIGHTS_WHEEL_SHA256=<sha256 of that file> \
-    SKYWRIGHTS_EXECUTABLE=skywrights        # or a legacy alias such as feature-flow
+    SKYWRIGHTS_EXECUTABLE=skywrights
     python3 -m unittest tests.managed.test_candidate
 
 The wheel is installed without network into a fresh virtual environment outside any source tree.
@@ -65,14 +65,13 @@ def tearDownModule():
 
 
 class Candidate(unittest.TestCase):
-    def test_preflight_and_aliases(self):
+    def test_preflight_and_no_legacy_alias(self):
         eng = engine.Engine(EXECUTABLE, STATE["version"])
         eng.preflight()
-        for alias in ("skywrights", "feature-flow"):
-            path = Path(STATE["root"]) / "venv" / "bin" / alias
-            if path.is_file():
-                out = subprocess.run([str(path), "--version"], capture_output=True, text=True).stdout.split()
-                self.assertEqual(out[-1:], [STATE["version"]], alias)
+        bin_dir = Path(STATE["root"]) / "venv" / "bin"
+        out = subprocess.run([str(bin_dir / "skywrights"), "--version"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(out[-1:], [STATE["version"]])
+        self.assertFalse((bin_dir / "feature-flow").exists(), "0.76.0 ships no feature-flow alias")
 
     def test_planned_delivery_with_handoff_and_verification(self):
         from .fixtures import World

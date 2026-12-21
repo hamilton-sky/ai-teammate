@@ -1,6 +1,6 @@
 """Read one producer decision. The engine owns the lifecycle; this only checks its record.
 
-Compatibility target: Feature Flow 0.75.11 `run --ci` stdout (schema_version 1).
+Compatibility target: Skywrights 0.76.0 `run --ci` stdout (schema_version 1).
 """
 
 import json
@@ -9,7 +9,7 @@ import re
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
-# Documented process exits (docs/ci.md#exit-codes at the reviewed baseline).
+# Documented process exits: Skywrights docs/ci.md#exit-codes and skywrights/infra/exits.py (Q6: keep in step).
 EXITS = {
     0: "completed_or_preview",
     10: "decision_required",

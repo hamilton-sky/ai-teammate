@@ -1,8 +1,8 @@
 # Managed AI teammate
 
-[Workflow comparison](../README.md) · [Architecture](architecture.md) · [Migration](migration.md) · [Engine CI contract](https://github.com/hamilton-sky/feature-flow/blob/c225230f11c927890880c6f911406f613da88ad5/docs/ci.md)
+[Workflow comparison](../README.md) · [Architecture](architecture.md) · [Migration](migration.md) · [Engine CI contract](https://github.com/hamilton-sky/skywrights/blob/main/docs/ci.md)
 
-[AI teammate (managed)](../.github/workflows/managed.yml) is an opt-in, manual path for any target that has a reviewed policy in this repository. The delivery engine (Feature Flow 0.75.11 today, Skywrights later) owns routing, planning, ticket scheduling, verification, retries, reviews and reports. This connector only supplies trusted inputs, credentials, a workspace, operator decisions, encrypted checkpoints, the target's own CI and one draft pull request.
+[AI teammate (managed)](../.github/workflows/managed.yml) is an opt-in, manual path for any target that has a reviewed policy in this repository. The delivery engine (Skywrights 0.76.0) owns routing, planning, ticket scheduling, verification, retries, reviews and reports. This connector only supplies trusted inputs, credentials, a workspace, operator decisions, encrypted checkpoints, the target's own CI and one draft pull request.
 
 The [Baatra supervised pilot](../pilot/README.md) is separate and unchanged. Never reuse its keys, recipient, environment or policy.
 
@@ -27,8 +27,8 @@ Nothing here is provisioned automatically. As the owner of this repository:
 | `checks` | Workflow names that must conclude `success` on the **push** of the exact commit to `ai/<feature>` |
 | `pr_checks` | Workflows that run only on pull requests. They stay pending after the draft opens. |
 | `wait_minutes` | How long the publisher waits for `checks` (1 to 120) |
-| `paths` | Approved publication paths. Every commit since the baseline must stay inside them. `.github/`, `.feature-flow/`, `.claude/`, `.agents/` and `.gitmodules` are always refused. |
-| `flow` | Allowed engine settings only. One lane, and a re-plan always stops. `FLOW_ON_ASK_USER` is `stop` (default) or `po`: the product-owner agent answers a ticket's question and the engine logs it as an assumption. `FLOW_ON_REPAIR` is `stop` (default) or `allow`: a plan gap gets a repair that may not relax any check (at most 3). Turn these on only for a target you trust. |
+| `paths` | Approved publication paths. Every commit since the baseline must stay inside them. `.github/`, `.skywrights/`, `.feature-flow/`, `.claude/`, `.agents/` and `.gitmodules` are always refused. |
+| `engine` | Allowed engine settings only: `SKYWRIGHTS_DRIVE_MINUTES` (default 60), `SKYWRIGHTS_ON_ASK_USER` and `SKYWRIGHTS_ON_REPAIR`. `SKYWRIGHTS_UNATTENDED=1` is always set, and a re-plan always stops. The old `flow` key and any `FLOW_*` name are refused. `SKYWRIGHTS_ON_ASK_USER` is `stop` (default) or `po`: the product-owner agent answers a ticket's question and the engine logs it as an assumption. `SKYWRIGHTS_ON_REPAIR` is `stop` (default) or `allow`: a plan gap gets a repair that may not relax any check (at most 3). Turn these on only for a target you trust. |
 | `max_sessions` | Engine sessions one approve or resume job may run (1 to 8, default 4). After a time or ticket handoff the job resumes the same delivery by itself while it has sessions and time left. `1` keeps one session per job. |
 | `auto_publish` | Default `false`. When `true`, a `complete` approve or resume job goes on to verify and publish in the same run. The `ai-teammate-publish` reviewer still approves, and the pull request is always a draft. |
 | `quick_publication` | Default `false`: a Quick result is never published |
@@ -50,7 +50,7 @@ Open **[AI teammate (managed)](https://github.com/hamilton-sky/ai-teammate/actio
 
 You approve the plan once. The approve job then runs engine sessions until the delivery completes or needs you:
 
-- **Handoffs (exits 14 and 15)** resume inside the same job. Each session is one more attempt of the same delivery, so lineage and `require_same_delivery` work as for a dispatched resume. Before each new session the job checks `max_sessions` and that `FLOW_DRIVE_MINUTES` plus 10 minutes still fit in its 120 minutes. If not, it ends with `handoff` and you dispatch `resume` as before. Earlier sessions' evidence stays in the checkpoint under `private/RUN_ID-session-N/`.
+- **Handoffs (exits 14 and 15)** resume inside the same job. Each session is one more attempt of the same delivery, so lineage and `require_same_delivery` work as for a dispatched resume. Before each new session the job checks `max_sessions` and that `SKYWRIGHTS_DRIVE_MINUTES` plus 10 minutes still fit in its 120 minutes. If not, it ends with `handoff` and you dispatch `resume` as before. Earlier sessions' evidence stays in the checkpoint under `private/RUN_ID-session-N/`.
 - **Questions and plan gaps** reach the product-owner agent or a repair only when the policy says `po` or `allow`. The job summary shows how many were decided and for which tickets, never the text. The private `review.json` has the questions, answers and repairs, and publication adds them to the draft under "Decided without you".
 - **Publication** follows in the same run when `auto_publish` is `true`. The controller passes the delivery's own revision, delivery ID, attempt, tickets and digest to verify and publish, which check them exactly as for a dispatched `publish`.
 - **Still stops for you:** blocked (12), re-plan or escalation (11), usage limit (13), launcher missing (16), any other stop (17), and the publish environment's reviewer.
@@ -95,7 +95,7 @@ Checkouts never persist credentials. The producer environment drops `GH_TOKEN`, 
 
 1. Update [engine.json](../managed/engine.json) with the new version, wheel URL and SHA-256 from the release.
 2. Run the offline tests below with the new wheel installed, and the candidate test against it.
-3. Merge to main. Checkpoints record the engine build and controller revision, so deliveries started before the upgrade cannot continue: finish or abandon them first, then `plan` again.
+3. Merge to main. Targets should ignore `.skywrights/state/` in their `.gitignore`. Checkpoints record the engine build and controller revision, so deliveries started before the upgrade cannot continue: finish or abandon them first, then `plan` again.
 
 ## Recovery and rollback
 

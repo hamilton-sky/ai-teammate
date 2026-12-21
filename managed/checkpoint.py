@@ -43,7 +43,7 @@ def seal(*, target, evidence, manifest, recipient, archive):
     (evidence / "manifest.json").write_text(json.dumps(manifest, sort_keys=True))
     git(target, "bundle", "create", str(evidence / "history.bundle"), "HEAD")
     plain = Path(archive).with_suffix(".tar.gz")
-    state = target / ".feature-flow" / "state"
+    state = target / ".skywrights" / "state"
     with tarfile.open(plain, "w:gz") as tar:
         for folder, name in ((evidence, "private"), (state, "state")):
             if not folder.exists():
@@ -90,7 +90,7 @@ def restore_history(*, unpacked, target, saved, branch):
     done = subprocess.run(["git", "merge-base", "--is-ancestor", saved["baseline"], "FETCH_HEAD"], cwd=target)
     require(done.returncode == 0, "checkpoint history does not contain the baseline")
     git(target, "switch", "--quiet", "-C", branch, "FETCH_HEAD")
-    state = target / ".feature-flow" / "state"
+    state = target / ".skywrights" / "state"
     if (unpacked / "state").exists():
         require(not state.exists(), "unexpected engine state in the fresh checkout")
         state.parent.mkdir(exist_ok=True)

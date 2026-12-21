@@ -30,7 +30,6 @@ def main(argv):
     elif step == "setup":
         # The reviewed policy's setup command, in the target, with no credentials in its environment.
         env_ = job.clean_env()
-        env_.pop("FLOW_PRIVATE_DIAGNOSTICS", None)
         subprocess.run(["bash", "-euo", "pipefail", "-c", job.policy["setup"]], cwd=job.target, env=env_, check=True)
     elif step == "produce":
         decision = steps.produce(job)

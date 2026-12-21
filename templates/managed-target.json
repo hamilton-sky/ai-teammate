@@ -7,11 +7,8 @@
   "pr_checks": [],
   "wait_minutes": 30,
   "paths": ["src/*", "test/*", "docs/*"],
-  "flow": {
-    "FLOW_TICKETS_PER_SESSION": "1",
-    "FLOW_DRIVE_MINUTES": "60",
-    "FLOW_GATE_TIMEOUT": "8",
-    "FLOW_CLAUDE_STRUCTURED": "1"
+  "engine": {
+    "SKYWRIGHTS_DRIVE_MINUTES": "60"
   },
   "max_sessions": 4,
   "auto_publish": false,

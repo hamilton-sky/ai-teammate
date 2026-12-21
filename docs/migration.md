@@ -53,15 +53,32 @@ The pilot (`pilot/`, `.github/workflows/baatra-pilot.yml`) is untouched by this 
 
 | Engine | Executable | Status | Evidence |
 | --- | --- | --- | --- |
-| Feature Flow 0.75.11 (released, pinned by SHA-256) | `feature-flow` | Baseline. Synthetic offline cases pass. | `tests/managed/test_lifecycle.py` |
-| Skywrights candidate | `skywrights`, legacy `feature-flow` alias | **Pending**: no trusted local build yet | `tests/managed/test_candidate.py` (skips until `SKYWRIGHTS_WHEEL` and its SHA-256 are supplied) |
-| Earlier Feature Flow releases | `feature-flow` | Not supported by the managed path | The pilot pins its own version |
+| Skywrights 0.76.0 (pinned by SHA-256) | `skywrights` (no alias) | Supported once `test_candidate` passes against the released wheel | `tests/managed/test_candidate.py`, `tests/managed/test_lifecycle.py` |
+| Feature Flow 0.75.11 | `feature-flow` | Pilot only, and the general workflow's plugin until it moves | The pilot pins its own version |
+| Earlier Feature Flow releases | `feature-flow` | Not supported by the managed path | |
 
 A synthetic pass shows the connector and the engine agree on the documented fields and exits. It does not prove behavior with a real launcher, model or target.
 
 ### Contract used
 
 The connector uses only `run --ci --launcher claude --feature NAME --route auto --task TASK [--approve DIGEST]`, `run --ci --launcher claude --resume NAME`, `doctor NAME --portable`, `retro NAME --strict --format json|markdown`, and `publish NAME --delivery-id --attempt --revision --baseline --result --run-exit (--approval --ticket... | --quick-file...) [--draft --repo --head --base]`. It reads these result fields: `schema_version`, `feature`, `status`, `exit_code`, `execution_mode`, `attempt`, `delivery_id`, `strategy`, `revision`, `feature_accepted`, `approval_digest`, `approved_scope`, `reviewed_revision`, `delivery_base`, `reports`, and `outcome.{status, exit_code, revision, delivery_accepted, execution_completed, verification, review, acceptance, scoped_success}`. No contract gap was found against 0.75.11. A candidate that renames or drops any of these fails the gated test.
+
+### Engine settings in 0.76.0
+
+0.76.0 refuses to start while any `FLOW_*` is set, and the connector refuses one on the runner before that. A policy's `flow` key is refused: rename it to `engine`.
+
+| 0.75.11 | 0.76.0 | In the managed path |
+| --- | --- | --- |
+| `FLOW_DRIVE_MINUTES` | `SKYWRIGHTS_DRIVE_MINUTES` | policy `engine`, default 60 |
+| `FLOW_ON_ASK_USER` | `SKYWRIGHTS_ON_ASK_USER` | policy `engine`, `stop` or `po` |
+| `FLOW_ON_REPAIR` | `SKYWRIGHTS_ON_REPAIR` | policy `engine`, `stop` or `allow` |
+| `FLOW_UNATTENDED` (set by `run --ci`) | `SKYWRIGHTS_UNATTENDED` | always `1` |
+| `FLOW_ON_REPLAN` | gone: a re-plan always stops under `run --ci` | removed |
+| `FLOW_LANES`, `FLOW_TICKETS_PER_SESSION`, `FLOW_GATE_TIMEOUT`, `FLOW_GATE_FULL` | gone: `commands.md` or the mode | removed |
+| `FLOW_CLAUDE_STRUCTURED`, `FLOW_PLAN_REVISIONS`, `FLOW_PLAN_CHECKLIST` | internal | removed |
+| `FLOW_PRIVATE_DIAGNOSTICS` | a `run --ci` argument | pending: name to be confirmed |
+
+The engine's state folder moves from `.feature-flow/` to `.skywrights/`. Checkpoints sealed under 0.75.11 cannot continue: finish or drop in-flight deliveries before the switch. Targets should ignore `.skywrights/state/` in `.gitignore`.
 
 ## The 17 phases and where the connector sees them
 
