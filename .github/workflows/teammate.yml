@@ -1,4 +1,4 @@
-# The AI teammate. Runs here, in ai-teammate, and works on another repo.
+# The general AI teammate. Runs here, in ai-teammate, and works on another repo.
 #
 # Start it from this repo's Actions tab ("AI teammate" -> "Run workflow"), or
 # from outside with a repository_dispatch event of type "teammate-start".
@@ -6,12 +6,15 @@
 #   1. mints a GitHub App token for the target repo only
 #   2. checks out the target repo and the branch ai/<feature>
 #      (continues it if it exists, else creates it from the base branch)
-#   3. runs the target repo's setup command from .github/ai-teammate.yml
-#   4. runs feature-flow inside the Claude Code Action, with no questions
-#   5. pushes ai/<feature> to the target repo and opens a draft PR there
+#   3. reads .github/ai-teammate.yml from the BASE branch (never from the
+#      work branch an agent may have written) and runs its setup command
+#   4. runs the feature-flow skill once inside Claude Code
+#   5. pushes ai/<feature> only when that run ended without an error, opens
+#      or updates a DRAFT PR, and optionally waits for the target's own CI
 #
-# The push is made with the app token, so it starts the target repo's own CI,
-# exactly as for a human pull request.
+# It never marks a PR ready, repairs CI from logs, merges or force-pushes.
+# For approval, encrypted recovery and verified publication use the managed
+# workflow (managed.yml); see docs/migration.md.
 #
 # Secrets live only in this repo:
 #   CLAUDE_CODE_OAUTH_TOKEN  (from `claude setup-token`; or ANTHROPIC_API_KEY)
@@ -59,7 +62,7 @@ concurrency:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    # Build, CI and fix rounds all happen in this one job.
+    # Build, push and the optional CI wait happen in this one job.
     timeout-minutes: 300
     outputs:
       pr-number: ${{ steps.loop.outputs.pr }}
@@ -155,18 +158,22 @@ jobs:
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
 
-      - name: Read the target's .github/ai-teammate.yml
+      - name: Read .github/ai-teammate.yml from the base branch
         id: config
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
         run: |
-          file=.github/ai-teammate.yml
-          setup=""; model=""; commands=""; checks="[]"; wait=60; rounds=2; ci=true
+          # The work branch may hold agent commits, so its copy is not trusted.
+          file="$RUNNER_TEMP/ai-teammate.yml"
+          git show "origin/$BASE:.github/ai-teammate.yml" > "$file" 2>/dev/null || rm -f "$file"
+          setup=""; model=""; commands=""; checks="[]"; wait=60; rounds=0; ci=true
           if [ -f "$file" ]; then
             setup=$(yq -r '.setup // ""' "$file")
             model=$(yq -r '.model // ""' "$file")
             commands=$(yq -r '.commands // ""' "$file")
             checks=$(yq -o=json -I=0 '.checks // []' "$file")
             wait=$(yq -r '.["wait-minutes"] // 60' "$file")
-            rounds=$(yq -r '.["fix-rounds"] // 2' "$file")
+            rounds=$(yq -r '.["fix-rounds"] // 0' "$file")
             ci=$(yq -r '.["wait-for-ci"] // true' "$file")
           else
             echo "::notice::$file not found in the target; using defaults"
@@ -174,15 +181,17 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
           [[ "$wait" =~ ^[0-9]{1,3}$ ]] || fail "wait-minutes must be a number"
           [[ "$rounds" =~ ^[0-5]$ ]] || fail "fix-rounds must be 0 to 5"
+          [ "$rounds" = 0 ] || echo "::warning::fix-rounds is retired and ignored: no automatic repair runs from CI logs"
           [[ "$ci" =~ ^(true|false)$ ]] || fail "wait-for-ci must be true or false"
           [[ -z "$model" || "$model" =~ ^[A-Za-z0-9._-]+$ ]] || fail "bad model: $model"
+          [[ -z "$commands" || "$commands" =~ ^[A-Za-z0-9._/-]+$ && "$commands" != *..* ]] || fail "bad commands path: $commands"
+          jq -e 'type == "array" and all(.[]; type == "string" and length > 0 and length <= 100 and (test("[[:cntrl:]]") | not))' <<< "$checks" > /dev/null || fail "checks must be a list of workflow names"
           {
             echo "setup<<EOF_SETUP"; echo "$setup"; echo "EOF_SETUP"
             echo "model=$model"
             echo "commands=$commands"
             echo "checks=$checks"
             echo "wait-minutes=$wait"
-            echo "fix-rounds=$rounds"
             echo "wait-for-ci=$ci"
           } >> "$GITHUB_OUTPUT"
 
@@ -199,7 +208,7 @@ jobs:
           claude plugin install feature-flow@feature-flow
           claude --version
 
-      - name: Build, check CI, fix
+      - name: Build, push a draft, check CI
         id: loop
         env:
           # The subscription token wins when both are set.
@@ -215,7 +224,6 @@ jobs:
           MODEL: ${{ steps.config.outputs.model }}
           CHECKS: ${{ steps.config.outputs.checks }}
           WAIT_MINUTES: ${{ steps.config.outputs.wait-minutes }}
-          FIX_ROUNDS: ${{ steps.config.outputs.fix-rounds }}
           WAIT_FOR_CI: ${{ steps.config.outputs.wait-for-ci }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

@@ -1,0 +1,270 @@
+"""Offline behavior tests for scripts/teammate-loop.sh.
+
+Each test runs the real script against a disposable bare remote with stubbed claude, gh, curl,
+openssl and sleep. Nothing reaches GitHub or a model.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "teammate-loop.sh"
+TOKEN = "ghs_synthetic_installation_token"
+KEY = "-----BEGIN SYNTHETIC KEY-----"
+
+STUBS = {
+    # Claude: commit (or not) and exit as the scenario says. Records its environment.
+    "claude": r"""#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+s = json.loads(Path(os.environ["STUB_DIR"], "scenario.json").read_text())
+log = Path(os.environ["STUB_DIR"], "claude.jsonl")
+with log.open("a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)}) + "\n")
+n = sum(1 for _ in log.open())
+if s.get("commit", True):
+    Path("work-%d.txt" % n).write_text("work\n")
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "work %d" % n], check=True)
+error = s.get("claude_error", False)
+print(json.dumps({"subtype": "error_during_execution" if error else "success", "is_error": error, "num_turns": 1}))
+sys.exit(s.get("claude_exit", 0))
+""",
+    # gh api: answers from the scenario and records every call.
+    "gh": r"""#!/usr/bin/env python3
+import json, os, re, subprocess, sys
+from pathlib import Path
+d = Path(os.environ["STUB_DIR"])
+s = json.loads((d / "scenario.json").read_text())
+args = sys.argv[1:]
+with (d / "gh.jsonl").open("a") as f:
+    f.write(json.dumps({"args": args, "token": os.environ.get("GH_TOKEN", "")}) + "\n")
+if args[:1] == ["run"]:
+    print("synthetic failing log line"); sys.exit()
+assert args[0] == "api", args
+args = args[1:]
+jq = None
+if "--jq" in args:
+    jq = args[args.index("--jq") + 1]
+method = "GET"
+if "-X" in args:
+    method = args[args.index("-X") + 1]
+path = next(a for a in args if not a.startswith("-") and a not in (method, jq) and "=" not in a or a.startswith("repos/") or a == "graphql")
+def out(value):
+    text = json.dumps(value)
+    if jq:
+        text = subprocess.run(["jq", "-r", jq], input=text, capture_output=True, text=True, check=True).stdout
+    sys.stdout.write(text)
+if path == "graphql":
+    out({"data": {}})
+elif "/pulls?" in path:
+    out(s.get("open_prs", []))
+elif path.endswith("/pulls") and method == "POST":
+    out({"number": 7})
+elif re.search(r"/pulls/\d+$", path):
+    out({"number": 7, "node_id": "PR_node"})
+elif path.endswith("/comments"):
+    out({})
+elif "/actions/runs?" in path:
+    sha = re.search(r"head_sha=([0-9a-f]+)", path).group(1)
+    runs = [dict(r, head_sha=r.get("head_sha", sha)) for r in s.get("runs", [])]
+    out({"workflow_runs": runs})
+else:
+    out({})
+""",
+    "curl": r"""#!/usr/bin/env python3
+import json, sys
+url = [a for a in sys.argv[1:] if a.startswith("https://")][0]
+print(json.dumps({"id": 42} if url.endswith("/installation") else {"token": "%s"}))
+""" % TOKEN,
+    "openssl": "#!/bin/sh\ncat >/dev/null\nprintf 'c2lnbmF0dXJl'\n",
+    "sleep": "#!/bin/sh\nexit 0\n",
+    # A fake clock: every read of the epoch moves time forward one minute.
+    "date": "#!/bin/sh\nif [ \"$1\" = +%s ]; then f=\"$STUB_DIR/clock\"; n=$(cat \"$f\" 2>/dev/null || echo 1000000);"
+            " n=$((n + 60)); echo $n > \"$f\"; echo $n; else exec /bin/date \"$@\"; fi\n",
+}
+
+
+def run(*args, cwd, **kw):
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True, **kw).stdout.strip()
+
+
+class Loop:
+    def __init__(self, test, **scenario):
+        self.tmp = Path(tempfile.mkdtemp(prefix="loop-"))
+        test.addCleanup(shutil.rmtree, self.tmp, True)
+        self.stub = self.tmp / "stub"
+        self.stub.mkdir()
+        for name, body in STUBS.items():
+            path = self.stub / name
+            path.write_text(body)
+            path.chmod(0o755)
+        (self.stub / "scenario.json").write_text(json.dumps(scenario))
+        self.remote = self.tmp / "remote.git"
+        run("git", "init", "-q", "--bare", "-b", "main", str(self.remote), cwd=self.tmp)
+        self.work = self.tmp / "target"
+        run("git", "clone", "-q", str(self.remote), str(self.work), cwd=self.tmp)
+        (self.work / "README.md").write_text("target\n")
+        run("git", "add", "-A", cwd=self.work)
+        run("git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "init", cwd=self.work)
+        run("git", "push", "-q", "origin", "HEAD:main", cwd=self.work)
+        run("git", "checkout", "-qB", "ai/feat", cwd=self.work)
+        self.start = run("git", "rev-parse", "HEAD", cwd=self.work)
+        self.dir = self.tmp / "dir"
+        self.dir.mkdir()
+        (self.dir / "brief.md").write_text("Synthetic brief\n")
+        self.output = self.tmp / "output"
+        self.summary = self.tmp / "summary"
+
+    def run(self, **env):
+        base = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
+        base.update(
+            PATH=str(self.stub) + os.pathsep + os.environ["PATH"],
+            STUB_DIR=str(self.stub),
+            TARGET="owner/target", OWNER="owner", REPO_NAME="target", FEATURE="feat", MODE="feature",
+            BRANCH="ai/feat", BASE="main", DIR=str(self.dir), RUN_URL="https://example.invalid/run",
+            COMMANDS="", MODEL="", CHECKS="[]", WAIT_MINUTES="1", FIX_ROUNDS="2", WAIT_FOR_CI="true",
+            APP_ID="1", APP_PRIVATE_KEY=KEY, RUNNER_TEMP=str(self.tmp), GITHUB_OUTPUT=str(self.output),
+            GITHUB_STEP_SUMMARY=str(self.summary), GITHUB_SERVER_URL="https://github.com",
+            GH_TOKEN="ambient-gh-token", GITHUB_TOKEN="ambient-github-token",
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="url.%s.insteadOf" % self.remote,
+            GIT_CONFIG_VALUE_0="https://github.com/owner/target.git",
+        )
+        base.update(env)
+        done = subprocess.run(["bash", str(SCRIPT)], cwd=self.work, env=base, capture_output=True, text=True,
+                              timeout=60)
+        self.done = done
+        return done
+
+    def remote_head(self):
+        out = subprocess.run(["git", "ls-remote", str(self.remote), "refs/heads/ai/feat"], capture_output=True,
+                             text=True).stdout.split()
+        return out[0] if out else None
+
+    def outputs(self):
+        if not self.output.exists():
+            return {}
+        return dict(line.split("=", 1) for line in self.output.read_text().splitlines() if "=" in line)
+
+    def calls(self, name):
+        path = self.stub / (name + ".jsonl")
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def marked_ready(self):
+        return any(c["args"][1:2] == ["graphql"] for c in self.calls("gh"))
+
+
+def green(name="CI", **extra):
+    run_ = {"id": 1, "name": name, "status": "completed", "conclusion": "success", "html_url": "u",
+            "head_branch": "ai/feat", "event": "push", "run_attempt": 1, "created_at": "2026-01-01T00:00:00Z",
+            "repository": {"full_name": "owner/target"}}
+    run_.update(extra)
+    return run_
+
+
+class UnsafeTransitions(unittest.TestCase):
+    """Each test names an unsafe transition of the reviewed revision a2cdb9f."""
+
+    def test_failed_build_with_commits_is_not_pushed(self):
+        loop = Loop(self, claude_exit=1, runs=[green()])
+        done = loop.run()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIsNone(loop.remote_head(), "a failed producer must not publish its commits")
+
+    def test_reported_error_with_zero_exit_is_not_pushed(self):
+        loop = Loop(self, claude_error=True, runs=[green()])
+        done = loop.run()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIsNone(loop.remote_head())
+
+    def test_skipped_and_neutral_checks_are_not_green(self):
+        for conclusion in ("skipped", "neutral", "cancelled", "timed_out", "stale", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                loop = Loop(self, runs=[green(conclusion=conclusion)])
+                done = loop.run(FIX_ROUNDS="0")
+                self.assertNotEqual(done.returncode, 0, done.stdout)
+                self.assertNotEqual(loop.outputs().get("result"), "green")
+                self.assertFalse(loop.marked_ready())
+
+    def test_no_ci_is_not_a_successful_job(self):
+        loop = Loop(self, runs=[])
+        done = loop.run()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(loop.marked_ready())
+
+    def test_green_ci_leaves_a_draft(self):
+        loop = Loop(self, runs=[green()])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(loop.outputs().get("result"), "verified")
+        self.assertFalse(loop.marked_ready(), "no ready transition by default")
+
+    def test_not_waiting_for_ci_never_marks_ready(self):
+        loop = Loop(self, runs=[])
+        done = loop.run(WAIT_FOR_CI="false")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(loop.outputs().get("result"), "unverified")
+        self.assertFalse(loop.marked_ready())
+
+    def test_red_ci_starts_no_automatic_repair_from_raw_logs(self):
+        loop = Loop(self, runs=[green(conclusion="failure")])
+        done = loop.run(FIX_ROUNDS="2")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(len(loop.calls("claude")), 1, "one producer run only")
+        self.assertEqual(loop.outputs().get("result"), "failed")
+        self.assertFalse(any(c["args"][:1] == ["run"] for c in loop.calls("gh")), "no raw log download")
+
+    def test_runs_for_another_branch_event_or_repository_do_not_count(self):
+        for other in ({"head_branch": "main"}, {"event": "workflow_dispatch"},
+                      {"repository": {"full_name": "someone/fork"}}):
+            with self.subTest(other=other):
+                loop = Loop(self, runs=[green(**other)])
+                done = loop.run(CHECKS='["CI"]')
+                self.assertNotEqual(done.returncode, 0)
+                self.assertNotEqual(loop.outputs().get("result"), "verified")
+
+    def test_missing_configured_check_is_pending(self):
+        loop = Loop(self, runs=[green("Lint")])
+        done = loop.run(CHECKS='["CI", "Lint"]')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(loop.outputs().get("result"), "pending")
+
+    def test_latest_attempt_decides(self):
+        loop = Loop(self, runs=[green(run_attempt=1), green(id=2, run_attempt=2, conclusion="failure")])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(loop.outputs().get("result"), "failed")
+
+
+class Isolation(unittest.TestCase):
+    def test_claude_gets_no_github_credentials(self):
+        loop = Loop(self, runs=[green()])
+        loop.run(CHECKS='["CI"]')
+        env = loop.calls("claude")[0]["env"]
+        for name in ("APP_PRIVATE_KEY", "GH_TOKEN", "GITHUB_TOKEN"):
+            self.assertNotIn(name, env)
+        self.assertNotIn(TOKEN, json.dumps(env))
+        self.assertNotIn(KEY, json.dumps(env))
+
+    def test_push_never_forces_over_an_unexpected_remote_head(self):
+        loop = Loop(self, runs=[green()])
+        other = loop.tmp / "other"
+        run("git", "clone", "-q", str(loop.remote), str(other), cwd=loop.tmp)
+        (other / "x").write_text("x\n")
+        run("git", "add", "-A", cwd=other)
+        run("git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "other", cwd=other)
+        run("git", "push", "-q", "origin", "HEAD:refs/heads/ai/feat", cwd=other)
+        moved = loop.remote_head()
+        done = loop.run(CHECKS='["CI"]')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(loop.remote_head(), moved)
+
+
+if __name__ == "__main__":
+    unittest.main()
