@@ -37,8 +37,9 @@ def main(argv):
         summary = env.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a") as handle:
-                handle.write(steps.summary(decision, job.results / "result.json"))
-        print("Controller decision:", decision)
+                handle.write(steps.summary(decision, job.results / "result.json", job.sessions, job.loop_end))
+        steps.output(env, decision=decision, **steps.publish_inputs(job, decision))
+        print("Controller decision:", decision, "after", job.sessions, "session(s)")
         return 0 if decision in OK else 1
     elif step == "seal":
         checkpoint.seal(target=job.target, evidence=job.private, manifest=job.saved(),

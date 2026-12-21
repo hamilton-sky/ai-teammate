@@ -6,10 +6,11 @@ Requires the pinned engine on PATH (see docs/managed.md#test-locally). Skipped o
 import json
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
-from managed import contract, engine
+from managed import contract, engine, steps
 
 from .fixtures import FEATURE, ci_run, World, git
 from .harness import dispatch, reviewed_for
@@ -95,7 +96,7 @@ class PlannedDelivery(unittest.TestCase):
         self.assertIn("only plan takes a task", run.error)
 
     def test_duplicate_dispatch_and_replay_are_refused(self):
-        world = World(self, tickets=3)
+        world = World(self, tickets=3, policy={"max_sessions": 1})
         plan = self.plan(world)
         digest = plan.producer()["approval_digest"]
         first = dispatch(world, "approve", prior=plan, approval=digest)
@@ -247,6 +248,108 @@ class QuickDelivery(unittest.TestCase):
         run = dispatch(world, "plan", task="Edit the label")
         verified = dispatch(world, "publish", prior=run, reviewed=reviewed_for(run), publish=False)
         self.assertIsNone(verified.error, verified.error)
+
+
+@unittest.skipUnless(engine_available() and shutil.which("age"), "pinned engine and age are required")
+class Unattended(unittest.TestCase):
+    """One approval, then the job resumes by itself until the delivery completes or needs someone."""
+
+    def approve(self, world, **extra):
+        plan = dispatch(world, "plan", task="Build a synthetic widget")
+        self.assertEqual(plan.decision, contract.APPROVAL, plan.error)
+        digest = plan.producer()["approval_digest"]
+        return plan, digest, dispatch(world, "approve", prior=plan, approval=digest, extra=extra)
+
+    @staticmethod
+    def attempts(run):
+        """The attempt of each session of one job, oldest first."""
+        earlier = sorted(run.job.private.glob(f"{run.id}-session-*"), key=lambda p: int(p.name.rsplit("-", 1)[1]))
+        return [json.loads((f / "result.json").read_text())["attempt"] for f in earlier] + [run.producer()["attempt"]]
+
+    def test_two_handoffs_then_complete_in_one_job_and_auto_publish(self):
+        world = World(self, tickets=3, policy={"auto_publish": True})
+        plan, digest, run = self.approve(world)
+        self.assertIsNone(run.error, run.error)
+        self.assertEqual(run.decision, contract.COMPLETE)
+        self.assertEqual(plan.producer()["attempt"], 1)
+        self.assertEqual(self.attempts(run), [2, 3, 4], "one attempt per session, same delivery")
+        self.assertEqual((run.job.sessions, run.job.loop_end), (3, ""))
+        self.assertEqual(run.job.saved()["operation"], "resume")
+        inputs = steps.publish_inputs(run.job, run.decision)
+        self.assertEqual(inputs, {"publish": "true", "approval": digest, "reviewed": reviewed_for(run)})
+        world.gh(runs=[ci_run()])
+        # What the same run's verify and publish jobs do with those outputs.
+        published = dispatch(world, "publish", prior=run, approval=inputs["approval"], reviewed=inputs["reviewed"])
+        self.assertIsNone(published.error, published.error)
+        state = json.loads(world.gh_state.read_text())
+        self.assertEqual(len(state["prs"]), 1)
+        self.assertTrue(state["prs"][0]["isDraft"])
+        self.assertNotIn("edits", state["prs"][0], "nothing was decided without the operator")
+
+    def test_without_auto_publish_a_complete_job_waits_for_publish(self):
+        world = World(self, tickets=2)
+        _, _, run = self.approve(world)
+        self.assertEqual(run.decision, contract.COMPLETE, run.error)
+        self.assertEqual(steps.publish_inputs(run.job, run.decision)["publish"], "false")
+
+    def test_too_little_job_time_ends_with_a_handoff_that_resume_continues(self):
+        world = World(self, tickets=2)
+        _, _, run = self.approve(world, MANAGED_DEADLINE=str(int(time.time()) + 600))
+        self.assertEqual(run.decision, contract.HANDOFF, run.error)
+        self.assertEqual(run.job.sessions, 1)
+        self.assertIn("job time", run.job.loop_end)
+        self.assertIn("auto-resume ended", steps.summary(run.decision, run.job.results / "result.json",
+                                                          run.job.sessions, run.job.loop_end))
+        resumed = dispatch(world, "resume", prior=run)
+        self.assertEqual(resumed.decision, contract.COMPLETE, resumed.error)
+        self.assertEqual(resumed.producer()["attempt"], 3)
+
+    def test_max_sessions_ends_with_a_handoff(self):
+        world = World(self, tickets=3, policy={"max_sessions": 2})
+        _, _, run = self.approve(world)
+        self.assertEqual(run.decision, contract.HANDOFF, run.error)
+        self.assertEqual(self.attempts(run), [2, 3])
+        self.assertIn("max_sessions", run.job.loop_end)
+        resumed = dispatch(world, "resume", prior=run)
+        self.assertEqual(resumed.decision, contract.COMPLETE, resumed.error)
+
+    def test_handoff_then_blocked_stops_the_loop_without_publication(self):
+        world = World(self, tickets=2, builder_fails_from=2, policy={"auto_publish": True})
+        _, digest, run = self.approve(world)
+        self.assertEqual(run.decision, contract.STOP)
+        self.assertEqual(run.job.sessions, 2)
+        self.assertNotEqual(run.producer()["exit_code"], 0)
+        self.assertEqual(steps.publish_inputs(run.job, run.decision)["publish"], "false")
+        refused = dispatch(world, "publish", prior=run, approval=digest, reviewed=reviewed_for(run))
+        self.assertIsNotNone(refused.error)
+        self.assertEqual(git(world.tmp, "ls-remote", str(world.remote), "refs/heads/ai/" + FEATURE), "")
+
+    def test_product_owner_assumption_reaches_the_summary_and_the_draft(self):
+        world = World(self, tickets=1, ask_user=True, policy={"flow": {"FLOW_ON_ASK_USER": "po"}})
+        _, digest, run = self.approve(world)
+        self.assertEqual(run.decision, contract.COMPLETE, run.error)
+        review = json.loads((run.job.results / "review.json").read_text())
+        assumptions = review["assumptions"]
+        self.assertEqual(len(assumptions), 1)
+        self.assertIn("Blue", assumptions[0]["answer"])
+        text = steps.summary(run.decision, run.job.results / "result.json", run.job.sessions, run.job.loop_end)
+        self.assertIn("answered by the product owner: `1` (tickets 01-t)", text)
+        self.assertNotIn("red or blue", text.lower(), "the public summary carries no question or answer")
+        world.gh(runs=[ci_run()])
+        for _ in range(2):
+            published = dispatch(world, "publish", prior=run, approval=digest, reviewed=reviewed_for(run))
+            self.assertIsNone(published.error, published.error)
+        pr = json.loads(world.gh_state.read_text())["prs"][0]
+        self.assertIn("## Decided without you", pr["body"])
+        self.assertIn("Blue", pr["body"])
+        self.assertEqual(pr["edits"], 1, "the note is added once")
+
+    def test_a_question_still_stops_when_the_policy_says_stop(self):
+        world = World(self, tickets=1, ask_user=True)
+        _, _, run = self.approve(world)
+        self.assertEqual(run.decision, contract.STOP)
+        self.assertEqual(run.producer()["exit_code"], 10)
+        self.assertEqual(run.job.sessions, 1)
 
 
 def reseal(world, work, manifest):

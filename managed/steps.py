@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import ci, checkpoint, contract, engine, lineage, policy
@@ -18,6 +19,9 @@ from .contract import ContractError, require
 SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "APP_PRIVATE_KEY", "CHECKPOINT_KEY", "TEAMMATE_APP_PRIVATE_KEY",
               "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")
 REPORTS = ("outcome.json", "retro.json", "retro.md")
+SESSION_MARGIN = 10  # minutes kept free beyond one session's drive minutes, for reports and the seal
+LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+DECIDED = "<!-- ai-teammate: decided without you -->"
 
 
 class Job:
@@ -111,14 +115,48 @@ def restore(job, identity, archive):
 
 # ------------------------------------------------------------------ produce (plan, approve, resume)
 
-def produce(job):
-    """Run one engine session. Returns the controller decision; never retries."""
+def produce(job, clock=time.time):
+    """Run the engine until it needs someone. Returns the controller decision; never retries a stop.
+
+    After a time or ticket handoff (approve and resume only) the same job resumes the same delivery, one more
+    attempt per session, while the policy's max_sessions and the job's time allow. Otherwise the job ends with
+    the handoff and a dispatched resume continues from its checkpoint, as before.
+    """
+    operation = job.operation
+    decision = session(job, operation)
+    job.sessions, job.loop_end = 1, ""
+    while decision == contract.HANDOFF and operation != "plan":
+        job.loop_end = more_time(job, clock)
+        if job.loop_end:
+            break
+        # Keep this session's evidence; the newest session always lives in private/<run>.
+        job.results.rename(job.private / f"{job.run_id}-session-{job.sessions}")
+        decision = session(job, "resume")
+        job.sessions += 1
+    return decision
+
+
+def more_time(job, clock):
+    """Empty when another session fits, else why the job ends with the handoff."""
+    if job.sessions >= job.policy["max_sessions"]:
+        return f"max_sessions ({job.policy['max_sessions']}) reached"
+    deadline = job.env.get("MANAGED_DEADLINE", "")
+    if deadline:
+        require(re.fullmatch(r"[0-9]{1,12}", deadline), "MANAGED_DEADLINE is epoch seconds")
+        need = (int(job.policy["flow"].get("FLOW_DRIVE_MINUTES", "60")) + SESSION_MARGIN) * 60
+        if int(deadline) - clock() < need:
+            return "not enough job time left for another session"
+    return ""
+
+
+def session(job, operation):
+    """One engine session (plan, approve or resume) with its evidence, reports, review and manifest."""
     eng = job.engine()
     eng.preflight()
     require(checkpoint.clean(job.target), "dirty checkout")
     head = checkpoint.git(job.target, "rev-parse", "HEAD")
     previous = None
-    if job.operation == "plan":
+    if operation == "plan":
         require(not job.private.exists(), "plan starts without private state")
         job.private.mkdir(mode=0o700)
         task = job.env["TASK"]
@@ -132,12 +170,12 @@ def produce(job):
         require(previous["head"] == head, "restored head differs from the checkpoint")
     job.results.mkdir(parents=True)
     env = job.clean_env()
-    if job.operation == "resume":
+    if operation == "resume":
         rc = eng.capture(job.results, "doctor.txt", ["doctor", job.feature, "--portable"], job.target, env)
         require(rc == 0, "portable checkpoint validation failed")
         args = engine.run_args(job.feature, resume=True, launcher=job.launcher)
     else:
-        approve = job.approval if job.operation == "approve" else None
+        approve = job.approval if operation == "approve" else None
         args = engine.run_args(job.feature, task=task, approve=approve, launcher=job.launcher)
     decision, result = contract.STOP, None
     try:
@@ -152,7 +190,7 @@ def produce(job):
                 decision = contract.STOP  # a re-requested approval or question needs a fresh plan
         elif decision not in (contract.APPROVAL, contract.CLARIFY, contract.QUICK):
             decision = contract.STOP
-        if job.operation == "plan" and decision == contract.APPROVAL:
+        if operation == "plan" and decision == contract.APPROVAL:
             require(result.get("reviewed_revision") == baseline, "plan was reviewed at another revision")
         if decision == contract.QUICK:
             quick_files(job, result, baseline)
@@ -166,7 +204,7 @@ def produce(job):
         (job.private / "manifest.json").write_text(json.dumps(lineage.manifest(
             run=job.run_id, prior=job.prior, controller=job.controller, repository=job.repository,
             feature=job.feature, base=job.policy["base"], baseline=baseline, head=head,
-            operation=job.operation, task=task, engine=job.engine_id, decision=decision, result=result,
+            operation=operation, task=task, engine=job.engine_id, decision=decision, result=result,
             clean=checkpoint.clean(job.target)), sort_keys=True))
     return decision
 
@@ -198,6 +236,26 @@ def reports(job, eng, env, result):
             shutil.copytree(source, job.results / "exports", symlinks=False)
 
 
+def unattended(job, result):
+    """What agents decided in place of a person: the product owner's assumptions and plan repairs.
+
+    The engine lists them in its result file; 0.75.11 keeps them in the driver's result, which `run --ci`
+    names in `driver_result` inside its own state folder.
+    """
+    found = {key: result.get(key) for key in ("assumptions", "repairs")}
+    pointer = result.get("driver_result")
+    if not all(isinstance(v, list) for v in found.values()) and isinstance(pointer, str) and re.fullmatch(
+            r"\.feature-flow/state/result-" + re.escape(job.feature) + r"\.json", pointer):
+        path = job.target / pointer
+        try:
+            driver = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+        except ValueError:
+            driver = {}
+        found = {key: found[key] if isinstance(found[key], list) else driver.get(key) for key in found}
+    return {key: [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+            for key, value in found.items()}
+
+
 def write_review(job, result, decision, task, baseline):
     """What the operator reviews before approving: task, baseline, digest, policy, tickets, commands."""
     result = result or {}
@@ -218,21 +276,66 @@ def write_review(job, result, decision, task, baseline):
         "exit_code": result.get("exit_code"),
         "reason": result.get("reason"),
         "next_action": result.get("next_action"),
+        **unattended(job, result),
     }
     (job.results / "review.json").write_text(json.dumps(review, indent=2, sort_keys=True))
 
 
-def summary(decision, result_file):
-    """Public, minimal: no task text, findings, prompts or agent replies."""
+def summary(decision, result_file, sessions=1, loop_end=""):
+    """Public, minimal: no task text, findings, prompts, questions or agent replies."""
     try:
         result = json.loads(Path(result_file).read_text())
     except (OSError, ValueError):
         result = {}
+    try:
+        decided = json.loads(Path(result_file).with_name("review.json").read_text())
+    except (OSError, ValueError):
+        decided = {}
     lines = [f"Controller decision: **{decision}**"]
     for key in ("status", "exit_code", "attempt", "approval_digest"):
         if isinstance(result.get(key), (str, int)) and re.fullmatch(r"[A-Za-z0-9_]{1,64}", str(result[key])):
             lines.append(f"- {key}: `{result[key]}`")
+    if sessions > 1 or loop_end:
+        lines.append(f"- engine sessions in this job: `{sessions}`")
+    if loop_end:
+        lines.append(f"- auto-resume ended: {loop_end}")
+    for key, label in (("assumptions", "answered by the product owner"), ("repairs", "plan repairs")):
+        items = decided.get(key)
+        if isinstance(items, list) and items:
+            tickets = sorted({str(i.get("ticket")) for i in items if isinstance(i, dict)
+                              and LABEL.fullmatch(str(i.get("ticket")))})
+            where = f" (tickets {', '.join(tickets)})" if tickets else ""
+            lines.append(f"- {label}: `{len(items)}`{where}. Read them in the private review and the draft.")
     return "\n".join(lines) + "\n"
+
+
+def publish_inputs(job, decision):
+    """What the same run's publish jobs need when the policy publishes a complete delivery by itself."""
+    if decision != contract.COMPLETE or not job.policy["auto_publish"]:
+        return {"publish": "false", "approval": "", "reviewed": ""}
+    saved = job.saved()
+    result = json.loads((job.results / "result.json").read_text())
+    reviewed = " ".join([saved["head"], result["delivery_id"], str(result["attempt"]),
+                         *(result.get("approved_scope") or [])])
+    parse_reviewed(reviewed)
+    return {"publish": "true", "approval": result["approval_digest"], "reviewed": reviewed}
+
+
+def decided_text(review):
+    """Markdown for the draft: what agents decided in place of a person, or empty."""
+    clip = lambda value, n: " ".join(str(value or "").split())[:n]  # noqa: E731
+    rows = []
+    for item in review.get("assumptions") or []:
+        if isinstance(item, dict):
+            rows.append(f"- Ticket {clip(item.get('ticket'), 20)}: asked \"{clip(item.get('question'), 300)}\". "
+                        f"Product owner: {clip(item.get('answer'), 600)}")
+    for item in review.get("repairs") or []:
+        if isinstance(item, dict):
+            rows.append(f"- Ticket {clip(item.get('ticket'), 20)}: plan repaired. {clip(item.get('why'), 300)}")
+    if not rows:
+        return ""
+    return "\n".join([DECIDED, "## Decided without you", "",
+                      "This delivery ran unattended. Check these before you mark the draft ready.", "", *rows])
 
 
 # ------------------------------------------------------------------ verify (no write credentials)
@@ -342,4 +445,22 @@ def publish(job, sleep=None, clock=None):
         require(rc == 0 and receipt.get("verified") is True and receipt.get("draft"), "draft request failed")
         urls.append(receipt["draft"])
     require(urls[0] == urls[1], "draft reuse failed")
+    review = json.loads((job.private / job.saved()["run"] / "review.json").read_text())
+    note_decisions(job, urls[0], review, env)
     return {"draft": urls[0], "ci": details, "pr_checks_pending": job.policy["pr_checks"]}
+
+
+def note_decisions(job, url, review, env):
+    """Append, once, what agents decided in place of a person to the draft's description."""
+    text = decided_text(review)
+    if not text:
+        return False
+    number = url.rstrip("/").rsplit("/", 1)[-1]
+    require(re.fullmatch(r"[0-9]{1,9}", number), "draft URL has no pull request number")
+    path = f"repos/{job.repository}/pulls/{number}"
+    body = gh_api(path, env).get("body") or ""
+    if DECIDED in body:
+        return False
+    subprocess.run(["gh", "api", "-X", "PATCH", path, "--input", "-"], input=json.dumps({"body": (
+        body.rstrip() + "\n\n" + text + "\n").lstrip()}), capture_output=True, text=True, env=env, check=True)
+    return True

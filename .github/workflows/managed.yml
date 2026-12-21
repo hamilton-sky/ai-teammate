@@ -8,6 +8,10 @@
 #   resume   continue after a time or ticket handoff (prior_run = the newest delivery run)
 #   publish  verify the final receipt, push the exact commit, require CI, open or reuse a draft
 #
+# approve and resume resume the delivery in the same job after each handoff, up to the policy's
+# max_sessions and while the job has time. With auto_publish in the policy, a complete delivery goes on
+# to verify and publish in the same run; the ai-teammate-publish environment still asks its reviewer.
+#
 # Required settings (documented in docs/managed.md, never provisioned here):
 #   variable TEAMMATE_CHECKPOINT_RECIPIENT  age public key for managed checkpoints (not the pilot's)
 #   environment ai-teammate-managed         secrets TEAMMATE_CHECKPOINT_KEY, CLAUDE_CODE_OAUTH_TOKEN
@@ -147,7 +151,15 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      decision: ${{ steps.session.outputs.decision }}
+      publish: ${{ steps.session.outputs.publish }}
+      approval: ${{ steps.session.outputs.approval }}
+      reviewed: ${{ steps.session.outputs.reviewed }}
     steps:
+      - name: Start the job clock
+        # Keep in step with timeout-minutes: auto-resume starts a session only when it still fits.
+        run: echo "MANAGED_DEADLINE=$(( $(date +%s) + 120 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: control
@@ -203,7 +215,7 @@ jobs:
         run: |
           npm install -g @anthropic-ai/claude-code@2.1.346 --no-audit --no-fund
           feature-flow install --user --agent claude
-      - name: Run one engine session
+      - name: Run engine sessions until someone is needed
         id: session
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -228,14 +240,20 @@ jobs:
 
   verify:
     # Evidence verification: no write token, no target setup, no network side effects.
-    needs: validate
-    if: inputs.operation == 'publish'
+    # A publish dispatch, or a complete delivery in this run when the policy sets auto_publish.
+    needs: [validate, produce]
+    if: always() && needs.validate.result == 'success' && (inputs.operation == 'publish' || (needs.produce.result == 'success' && needs.produce.outputs.publish == 'true'))
     runs-on: ubuntu-24.04
     environment: ai-teammate-managed
     timeout-minutes: 15
     permissions:
       contents: read
       actions: read
+    env:
+      OPERATION: publish
+      PRIOR_RUN: ${{ inputs.operation == 'publish' && inputs.prior_run || github.run_id }}
+      APPROVAL: ${{ inputs.operation == 'publish' && inputs.approval || needs.produce.outputs.approval }}
+      REVIEWED: ${{ inputs.operation == 'publish' && inputs.reviewed || needs.produce.outputs.reviewed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -251,7 +269,7 @@ jobs:
         with:
           name: checkpoint
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.prior_run }}
+          run-id: ${{ env.PRIOR_RUN }}
       - name: Restore and verify the terminal receipt without credentials
         env:
           CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
@@ -262,13 +280,19 @@ jobs:
 
   publish:
     # Explicitly authorized publisher: never installs target dependencies or runs project code.
-    needs: [validate, verify]
+    needs: [validate, produce, verify]
+    if: always() && needs.validate.result == 'success' && needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     environment: ai-teammate-publish
     timeout-minutes: 150
     permissions:
       contents: read
       actions: read
+    env:
+      OPERATION: publish
+      PRIOR_RUN: ${{ inputs.operation == 'publish' && inputs.prior_run || github.run_id }}
+      APPROVAL: ${{ inputs.operation == 'publish' && inputs.approval || needs.produce.outputs.approval }}
+      REVIEWED: ${{ inputs.operation == 'publish' && inputs.reviewed || needs.produce.outputs.reviewed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -284,7 +308,7 @@ jobs:
         with:
           name: checkpoint
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.prior_run }}
+          run-id: ${{ env.PRIOR_RUN }}
       - name: Restore the reviewed commit
         env:
           CHECKPOINT_KEY: ${{ secrets.TEAMMATE_CHECKPOINT_KEY }}
