@@ -214,7 +214,7 @@ jobs:
       - name: Install the pinned launcher
         run: |
           npm install -g @anthropic-ai/claude-code@2.1.346 --no-audit --no-fund
-          feature-flow install --user --agent claude
+          skywrights install --user --agent claude
       - name: Run engine sessions until someone is needed
         id: session
         env:

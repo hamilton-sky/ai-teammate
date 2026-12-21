@@ -1,6 +1,6 @@
 # AI teammate
 
-Run Claude Code and [Feature Flow](https://github.com/hamilton-sky/feature-flow) from GitHub Actions. This repository controls the jobs and GitHub credentials. The target repository owns the product code, tests and independent CI.
+Run Claude Code and [Skywrights](https://github.com/hamilton-sky/skywrights) (formerly Feature Flow) from GitHub Actions. This repository controls the jobs and GitHub credentials. The target repository owns the product code, tests and independent CI.
 
 ## Choose a workflow
 
@@ -44,4 +44,4 @@ A successful Actions job can mean a planned pause for approval or a handoff. The
 - [Managed operations, settings and recovery](docs/managed.md)
 - [Migration, compatibility and rollback](docs/migration.md)
 - [Pilot operations, evidence and recovery](pilot/README.md)
-- [Feature Flow phases and responsibilities](https://github.com/hamilton-sky/feature-flow/blob/main/docs/managed-delivery.md)
+- [Skywrights phases and responsibilities](https://github.com/hamilton-sky/skywrights/blob/main/docs/managed-delivery.md)

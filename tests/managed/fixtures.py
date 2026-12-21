@@ -29,7 +29,7 @@ sys.stdin.read()
 with (here / "calls.jsonl").open("a") as log:
     log.write(json.dumps({"role": role, "env": sorted(os.environ), "values": [v for v in os.environ.values() if "synthetic-secret" in v]}) + "\n")
 feature = scenario["feature"]
-draft = Path(".feature-flow/state/draft") / feature
+draft = Path(".skywrights/state/draft") / feature
 if role == "flow-scout" and not draft.is_dir() and not Path("plans", feature).is_dir():
     if scenario.get("route") == "quick":
         print(json.dumps(dict(route="quick", scope=["src/label.txt"], risk="low", reason="synthetic")))
@@ -189,7 +189,7 @@ class World:
         self.targets = self.tmp / "targets"
         self.targets.mkdir()
         raw = {"repository": f"{OWNER}/{NAME}", "checks": ["CI"], "paths": PATHS, "wait_minutes": 1,
-               "flow": {"FLOW_TICKETS_PER_SESSION": "1"}}
+               "engine": {}}
         raw.update(policy or {})
         (self.targets / f"{NAME}.json").write_text(json.dumps(raw))
         # The target: a bare remote with one base commit and project commands.
@@ -198,8 +198,10 @@ class World:
         seed = self.tmp / "seed"
         git(self.tmp, "clone", "-q", str(self.remote), str(seed))
         self.identity(seed)
-        (seed / ".feature-flow").mkdir()
-        (seed / ".feature-flow/commands.md").write_text("Test: python3 t.py\n")
+        (seed / ".skywrights").mkdir()
+        # TODO(Q2): 0.75.11 runs here set FLOW_TICKETS_PER_SESSION=1 to force a ticket handoff after each
+        # ticket. 0.76.0 drops it; the handoff tests need its replacement (a commands.md line or a run flag).
+        (seed / ".skywrights/commands.md").write_text("Test: python3 t.py\n")
         (seed / "t.py").write_text('print("TAP version 13\\nok 1\\n1..1")\n')
         git(seed, "add", "-A")
         git(seed, "commit", "-qm", "project")

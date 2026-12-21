@@ -325,7 +325,7 @@ class Unattended(unittest.TestCase):
         self.assertEqual(git(world.tmp, "ls-remote", str(world.remote), "refs/heads/ai/" + FEATURE), "")
 
     def test_product_owner_assumption_reaches_the_summary_and_the_draft(self):
-        world = World(self, tickets=1, ask_user=True, policy={"flow": {"FLOW_ON_ASK_USER": "po"}})
+        world = World(self, tickets=1, ask_user=True, policy={"engine": {"SKYWRIGHTS_ON_ASK_USER": "po"}})
         _, digest, run = self.approve(world)
         self.assertEqual(run.decision, contract.COMPLETE, run.error)
         review = json.loads((run.job.results / "review.json").read_text())

@@ -47,6 +47,7 @@ class Job:
         self.private = self.work / "private"
         self.results = self.private / str(self.run_id)
         self.launcher = launcher
+        policy.require_no_legacy_settings(env)
         self.policy = policy.load(self.owner, self.name, Path(env.get("MANAGED_TARGETS", policy.TARGETS)))
         profile = engine.load_profile(env.get("MANAGED_ENGINE_PROFILE", engine.PROFILE))
         self.engine_id = {"version": profile["version"], "sha256": profile["sha256"]}
@@ -57,9 +58,11 @@ class Job:
 
     def clean_env(self):
         """The producer's environment: no GitHub credentials, plus the reviewed engine policy."""
-        env = {k: v for k, v in self.env.items() if k not in SECRET_ENV and not k.startswith("FLOW_")}
-        env.update(self.policy["flow"])
-        env["FLOW_PRIVATE_DIAGNOSTICS"] = str(self.results)
+        env = {k: v for k, v in self.env.items() if k not in SECRET_ENV and not k.startswith(policy.ENGINE_PREFIXES)}
+        env.update(self.policy["engine"])
+        # TODO(Q1): 0.75.11 took FLOW_PRIVATE_DIAGNOSTICS=<private folder> to keep raw agent output outside the
+        # target tree. 0.76.0 turns it into a `run --ci` argument whose name is not known yet: add it to
+        # engine.run_args and REQUIRED_OPTIONS once confirmed. Until then this branch must not be merged.
         return env
 
     def saved(self):
@@ -143,7 +146,7 @@ def more_time(job, clock):
     deadline = job.env.get("MANAGED_DEADLINE", "")
     if deadline:
         require(re.fullmatch(r"[0-9]{1,12}", deadline), "MANAGED_DEADLINE is epoch seconds")
-        need = (int(job.policy["flow"].get("FLOW_DRIVE_MINUTES", "60")) + SESSION_MARGIN) * 60
+        need = (int(job.policy["engine"].get("SKYWRIGHTS_DRIVE_MINUTES", "60")) + SESSION_MARGIN) * 60
         if int(deadline) - clock() < need:
             return "not enough job time left for another session"
     return ""
@@ -230,7 +233,7 @@ def reports(job, eng, env, result):
     for fmt, name in (("json", "retro.json"), ("markdown", "retro.md")):
         eng.capture(job.results, name, ["retro", job.feature, "--strict", "--format", fmt], job.target, env)
     folder = (result or {}).get("reports")
-    if isinstance(folder, str) and re.fullmatch(r"\.feature-flow/state/exports/[0-9a-f]{16,64}/[0-9]{1,6}", folder):
+    if isinstance(folder, str) and re.fullmatch(r"\.skywrights/state/exports/[0-9a-f]{16,64}/[0-9]{1,6}", folder):
         source = job.target / folder
         if source.is_dir():
             shutil.copytree(source, job.results / "exports", symlinks=False)
@@ -239,13 +242,13 @@ def reports(job, eng, env, result):
 def unattended(job, result):
     """What agents decided in place of a person: the product owner's assumptions and plan repairs.
 
-    The engine lists them in its result file; 0.75.11 keeps them in the driver's result, which `run --ci`
-    names in `driver_result` inside its own state folder.
+    The engine lists them in its result file; 0.75.11 kept them only in the driver's result, which `run --ci`
+    names in `driver_result` inside its own state folder (Q8: confirm where 0.76.0 puts them).
     """
     found = {key: result.get(key) for key in ("assumptions", "repairs")}
     pointer = result.get("driver_result")
     if not all(isinstance(v, list) for v in found.values()) and isinstance(pointer, str) and re.fullmatch(
-            r"\.feature-flow/state/result-" + re.escape(job.feature) + r"\.json", pointer):
+            r"\.skywrights/state/result-" + re.escape(job.feature) + r"\.json", pointer):
         path = job.target / pointer
         try:
             driver = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
@@ -259,7 +262,7 @@ def unattended(job, result):
 def write_review(job, result, decision, task, baseline):
     """What the operator reviews before approving: task, baseline, digest, policy, tickets, commands."""
     result = result or {}
-    draft = job.target / ".feature-flow" / "state" / "draft" / job.feature / "commands.md"
+    draft = job.target / ".skywrights" / "state" / "draft" / job.feature / "commands.md"
     review = {
         "decision": decision,
         "repository": job.repository,
@@ -270,7 +273,7 @@ def write_review(job, result, decision, task, baseline):
         "approved_scope": result.get("approved_scope"),
         "execution_policy": result.get("execution_policy"),
         "obligations": result.get("obligations"),
-        "engine_settings": job.policy["flow"],
+        "engine_settings": job.policy["engine"],
         "commands": draft.read_text() if draft.is_file() else None,
         "status": result.get("status"),
         "exit_code": result.get("exit_code"),

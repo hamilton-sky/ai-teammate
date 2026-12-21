@@ -18,36 +18,32 @@ BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 WORKFLOW = re.compile(r"[A-Za-z0-9 ._()/:-]{1,100}")
 PATH_GLOB = re.compile(r"[A-Za-z0-9._/*-]{1,200}")
 
-# Engine settings a policy may fix, with the values allowed. Everything else is refused.
-FLOW_SETTINGS = {
-    "FLOW_DRIVE_MINUTES": re.compile(r"[1-9][0-9]{0,2}"),
-    "FLOW_GATE_TIMEOUT": re.compile(r"[1-9][0-9]?"),
-    "FLOW_TICKETS_PER_SESSION": re.compile(r"[1-9][0-9]?"),
-    "FLOW_LANES": re.compile(r"1"),
-    "FLOW_GATE_FULL": re.compile(r"[01]"),
+# Engine settings a policy may fix, with the values allowed. Everything else is refused. Skywrights 0.76.0
+# keeps a few SKYWRIGHTS_* settings and refuses to start while any FLOW_* is set; a re-plan always stops
+# under `run --ci`, and lanes, gates and tickets per session come from commands.md or the mode.
+ENGINE_SETTINGS = {
+    "SKYWRIGHTS_DRIVE_MINUTES": re.compile(r"[1-9][0-9]{0,2}"),
     # A trusted target may let the product-owner agent answer questions (po) and the engine repair a plan
     # gap without relaxing any check (allow). Both are logged and shown on the job summary and the draft.
-    "FLOW_ON_ASK_USER": re.compile(r"stop|po"),
-    "FLOW_ON_REPAIR": re.compile(r"stop|allow"),
-    "FLOW_ON_REPLAN": re.compile(r"stop"),
-    "FLOW_CLAUDE_STRUCTURED": re.compile(r"[01]"),
-    "FLOW_PLAN_REVISIONS": re.compile(r"[01]"),
-    "FLOW_PLAN_CHECKLIST": re.compile(r"[01]"),
+    "SKYWRIGHTS_ON_ASK_USER": re.compile(r"stop|po"),
+    "SKYWRIGHTS_ON_REPAIR": re.compile(r"stop|allow"),
 }
-DEFAULT_FLOW = {"FLOW_LANES": "1", "FLOW_ON_ASK_USER": "stop", "FLOW_ON_REPAIR": "stop",
-                "FLOW_ON_REPLAN": "stop", "FLOW_DRIVE_MINUTES": "60"}
+DEFAULT_ENGINE = {"SKYWRIGHTS_UNATTENDED": "1", "SKYWRIGHTS_DRIVE_MINUTES": "60", "SKYWRIGHTS_ON_ASK_USER": "stop",
+                  "SKYWRIGHTS_ON_REPAIR": "stop"}
+ENGINE_PREFIXES = ("FLOW_", "SKYWRIGHTS_", "FEATURE_FLOW_")
 
 # Engine sessions one producer job may run: the first, then automatic resumes after time or ticket handoffs.
 MAX_SESSIONS = 8
 DEFAULT_SESSIONS = 4
 
-KEYS = {"repository", "base", "setup", "node", "checks", "pr_checks", "wait_minutes", "paths", "flow",
+KEYS = {"repository", "base", "setup", "node", "checks", "pr_checks", "wait_minutes", "paths", "engine",
         "quick_publication", "max_sessions", "auto_publish"}
-FORBIDDEN = (".github/", ".feature-flow/", ".git/", ".gitmodules", ".claude/", ".agents/")
+FORBIDDEN = (".github/", ".skywrights/", ".feature-flow/", ".git/", ".gitmodules", ".claude/", ".agents/")
 
 
 def validate(raw, owner, name):
     """Return a normalized policy or raise ContractError. Unknown or unsafe values stop."""
+    require(not (isinstance(raw, dict) and "flow" in raw), "rename the policy key flow to engine and use SKYWRIGHTS_ names")
     require(isinstance(raw, dict) and set(raw) <= KEYS, f"unknown policy keys: {sorted(set(raw) - KEYS)}")
     require(raw.get("repository") == f"{owner}/{name}", "policy names another repository")
     base = raw.get("base", "main")
@@ -70,13 +66,13 @@ def validate(raw, owner, name):
         require(isinstance(glob, str) and PATH_GLOB.fullmatch(glob) and not glob.startswith("/")
                 and ".." not in glob.split("/") and glob not in ("*", "**", "**/*")
                 and not glob.startswith(FORBIDDEN) and not glob.startswith("*"), f"unsafe path pattern {glob!r}")
-    flow = dict(DEFAULT_FLOW)
-    extra = raw.get("flow", {})
-    require(isinstance(extra, dict), "flow must be an object")
+    settings = dict(DEFAULT_ENGINE)
+    extra = raw.get("engine", {})
+    require(isinstance(extra, dict), "engine must be an object")
     for key, value in extra.items():
-        require(key in FLOW_SETTINGS and isinstance(value, str) and FLOW_SETTINGS[key].fullmatch(value),
+        require(key in ENGINE_SETTINGS and isinstance(value, str) and ENGINE_SETTINGS[key].fullmatch(value),
                 f"engine setting {key} is not allowed with that value")
-        flow[key] = value
+        settings[key] = value
     quick = raw.get("quick_publication", False)
     require(quick is False or quick is True, "quick_publication must be true or false")
     sessions = raw.get("max_sessions", DEFAULT_SESSIONS)
@@ -84,8 +80,14 @@ def validate(raw, owner, name):
     auto = raw.get("auto_publish", False)
     require(auto is False or auto is True, "auto_publish must be true or false")
     return {"repository": raw["repository"], "base": base, "setup": setup, "node": node, "checks": checks,
-            "pr_checks": pr_checks, "wait_minutes": wait, "paths": paths, "flow": flow,
+            "pr_checks": pr_checks, "wait_minutes": wait, "paths": paths, "engine": settings,
             "quick_publication": quick, "max_sessions": sessions, "auto_publish": auto}
+
+
+def require_no_legacy_settings(environ):
+    """A stray FLOW_* on the runner would make the engine refuse to start later with a less clear error."""
+    stray = sorted(k for k in environ if k.startswith(("FLOW_", "FEATURE_FLOW_")))
+    require(not stray, f"remove the old engine settings from the environment: {', '.join(stray[:5])}")
 
 
 def load(owner, name, folder=TARGETS):
