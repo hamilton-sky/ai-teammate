@@ -51,7 +51,9 @@ ensure_token() {
   TOKEN=$(curl -fsSL -X POST -H "Authorization: Bearer $jwt" -H "Accept: application/vnd.github+json" \
     "https://api.github.com/app/installations/$inst/access_tokens" \
     -d "{\"repositories\":[\"$REPO_NAME\"]}" | jq -r .token)
-  [ -n "$TOKEN" ] && [ "$TOKEN" != null ] || { echo "::error::could not get an app token for $TARGET (is the app installed there?)"; exit 1; }
+  if [ -z "$TOKEN" ] || [ "$TOKEN" = null ]; then
+    echo "::error::could not get an app token for $TARGET (is the app installed there?)"; exit 1
+  fi
   echo "::add-mask::$TOKEN"
   TOKEN_AT=$now
 }
