@@ -106,6 +106,25 @@ class Managed(unittest.TestCase):
                          "${{ inputs.feature }}")
         self.assertEqual(lineage.title("plan", "o/r", "f"), "managed plan o/r f")
 
+    def test_auto_publish_reuses_the_same_verify_and_publish_jobs(self):
+        produce, verify, publish = (self.jobs[n] for n in ("produce", "verify", "publish"))
+        self.assertEqual(set(produce["outputs"]), {"decision", "publish", "approval", "reviewed"})
+        self.assertIn("needs.produce.outputs.publish == 'true'", verify["if"])
+        self.assertIn("inputs.operation == 'publish'", verify["if"])
+        self.assertIn("needs.verify.result == 'success'", publish["if"])
+        for job in (verify, publish):
+            self.assertEqual(job["env"]["OPERATION"], "publish")
+            self.assertIn("github.run_id", job["env"]["PRIOR_RUN"])
+            download = next(s for s in job["steps"] if "download-artifact" in s.get("uses", ""))
+            self.assertEqual(download["with"]["run-id"], "${{ env.PRIOR_RUN }}")
+        self.assertEqual(publish["environment"], "ai-teammate-publish", "the publish reviewer still applies")
+
+    def test_job_clock_matches_the_job_timeout(self):
+        produce = self.jobs["produce"]
+        first = produce["steps"][0]
+        self.assertIn("MANAGED_DEADLINE", first["run"])
+        self.assertIn("%d * 60" % produce["timeout-minutes"], first["run"])
+
     def test_checkpoint_is_sealed_even_after_a_stop(self):
         seal = next(s for s in self.jobs["produce"]["steps"] if s.get("id") == "seal")
         self.assertIn("always()", seal["if"])

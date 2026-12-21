@@ -28,7 +28,9 @@ Nothing here is provisioned automatically. As the owner of this repository:
 | `pr_checks` | Workflows that run only on pull requests. They stay pending after the draft opens. |
 | `wait_minutes` | How long the publisher waits for `checks` (1 to 120) |
 | `paths` | Approved publication paths. Every commit since the baseline must stay inside them. `.github/`, `.feature-flow/`, `.claude/`, `.agents/` and `.gitmodules` are always refused. |
-| `flow` | Allowed engine settings only. Ask-user, repair and replan stay `stop`; one lane. |
+| `flow` | Allowed engine settings only. One lane, and a re-plan always stops. `FLOW_ON_ASK_USER` is `stop` (default) or `po`: the product-owner agent answers a ticket's question and the engine logs it as an assumption. `FLOW_ON_REPAIR` is `stop` (default) or `allow`: a plan gap gets a repair that may not relax any check (at most 3). Turn these on only for a target you trust. |
+| `max_sessions` | Engine sessions one approve or resume job may run (1 to 8, default 4). After a time or ticket handoff the job resumes the same delivery by itself while it has sessions and time left. `1` keeps one session per job. |
+| `auto_publish` | Default `false`. When `true`, a `complete` approve or resume job goes on to verify and publish in the same run. The `ai-teammate-publish` reviewer still approves, and the pull request is always a draft. |
 | `quick_publication` | Default `false`: a Quick result is never published |
 
 Unknown keys or unsafe values stop the run. The target repository's own files cannot change any of this.
@@ -44,6 +46,15 @@ Open **[AI teammate (managed)](https://github.com/hamilton-sky/ai-teammate/actio
 | resume | `prior_run` = the newest delivery run | `doctor --portable`, then `run --resume`. Ends `complete` or another `handoff`. |
 | publish | `prior_run` = the completed run, `approval`, `reviewed` = `REVISION DELIVERY_ID ATTEMPT TICKET...` | Verify without a token, then (after environment approval) push, require CI and open or reuse a draft |
 
+### Hands-off after approval
+
+You approve the plan once. The approve job then runs engine sessions until the delivery completes or needs you:
+
+- **Handoffs (exits 14 and 15)** resume inside the same job. Each session is one more attempt of the same delivery, so lineage and `require_same_delivery` work as for a dispatched resume. Before each new session the job checks `max_sessions` and that `FLOW_DRIVE_MINUTES` plus 10 minutes still fit in its 120 minutes. If not, it ends with `handoff` and you dispatch `resume` as before. Earlier sessions' evidence stays in the checkpoint under `private/RUN_ID-session-N/`.
+- **Questions and plan gaps** reach the product-owner agent or a repair only when the policy says `po` or `allow`. The job summary shows how many were decided and for which tickets, never the text. The private `review.json` has the questions, answers and repairs, and publication adds them to the draft under "Decided without you".
+- **Publication** follows in the same run when `auto_publish` is `true`. The controller passes the delivery's own revision, delivery ID, attempt, tickets and digest to verify and publish, which check them exactly as for a dispatched `publish`.
+- **Still stops for you:** blocked (12), re-plan or escalation (11), usage limit (13), launcher missing (16), any other stop (17), and the publish environment's reviewer.
+
 Before approving, inspect the private review: `folder=$(bash managed/inspect.sh RUN_ID)` and read `private/RUN_ID/review.json` (task, baseline, digest, engine policy, obligations, tickets, commands) and the draft under `state/draft/<feature>/`. The approval binds to that run, that task and that digest. A changed task or amendment needs a fresh `plan`.
 
 Only the newest successful delivery run of a repo and feature may continue. Any failed run, including a refused dispatch, closes the chain: start again with `plan`.
@@ -56,8 +67,8 @@ The job summary shows the controller decision and the producer's status and exit
 | --- | --- | --- |
 | `approval` (job green) | Plan waiting for a decision | Review, then `approve` |
 | `clarification` (job green) | The engine asks a question | Answer it in a new task: `plan` again |
-| `handoff` (job green) | Time or ticket pause | `resume` with this run |
-| `complete` (job green) | Engine accepted the whole delivery | Review the code and evidence, then `publish` |
+| `handoff` (job green) | Time or ticket pause that auto-resume could not take (no sessions or time left; the summary says which) | `resume` with this run |
+| `complete` (job green) | Engine accepted the whole delivery | With `auto_publish`, approve the publish environment in this run. Otherwise review the code and evidence, then `publish` |
 | `quick` (job green) | Scoped Quick success | Not published unless the policy allows it |
 | `stop` (job red) | Blocked, escalated, usage limit, launcher failure, malformed or contradictory result, or a broken continuation | Inspect the checkpoint. Never retry automatically. |
 | publish red: `target CI is pending` | Required checks missing, running or timed out | Fix CI or wait, then dispatch `publish` again. The pushed branch is reused, never moved. |

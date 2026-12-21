@@ -66,9 +66,14 @@ if role == "ticket-builder":
         subprocess.run(["git", "commit", "-qam", "hide it"], check=True)
         scenario["outside"] = False
         (here / "scenario.json").write_text(json.dumps(scenario))
-    if scenario.get("builder_fails"):
+    if scenario.get("builder_fails") or int(ticket.stem[:2]) >= scenario.get("builder_fails_from", 10 ** 6):
         commit("src/partial.txt", "half\n", "partial work")
         sys.exit(3)
+    if scenario.get("ask_user") and "## Ask: user" not in ticket.read_text():
+        # A question only a person could answer; the product owner hands it on, then answers it unattended.
+        ticket.write_text(ticket.read_text() + "\n## Ask: user\n\nShould the widget be red or blue?\n")
+        subprocess.run(["git", "commit", "-qam", "ask the user"], check=True)
+        print("Which colour?\nSTATUS: ask\nASK: user"); sys.exit()
     ticket.write_text(re.sub(r"(?m)^Status: .*$", "Status: resolved", ticket.read_text()))
     commit("src/work-%s.txt" % ticket.stem, "work\n", "feat: " + ticket.stem)
     print("built\nSTATUS: done"); sys.exit()
@@ -76,6 +81,13 @@ if role == "ticket-reviewer":
     print("fine\nREVIEW: PASS"); sys.exit()
 if role == "flow-tester":
     print("tests written\nSTATUS: done"); sys.exit()
+if role == "flow-po" and scenario.get("ask_user"):
+    asked = scenario.get("po_calls", 0)
+    scenario["po_calls"] = asked + 1
+    (here / "scenario.json").write_text(json.dumps(scenario))
+    if asked == 0:
+        print("## Answer\n\nThe user decides colours.\n\nANSWER: USER"); sys.exit()
+    print("## Answer\n\nBlue, the smallest change that fits the spec.\n\nANSWER: GIVEN"); sys.exit()
 print("## Answer\n\nok\n\nANSWER: GIVEN")
 '''
 
@@ -109,10 +121,19 @@ if args[:2] == ["pr", "list"]:
     save(); print(json.dumps(state.get("prs", []))); sys.exit()
 if args[:2] == ["pr", "create"]:
     h = args[args.index("--head") + 1]
+    body = args[args.index("--body") + 1] if "--body" in args else ""
     state.setdefault("prs", []).append({"url": "https://example.invalid/pull/%d" % (len(state.get("prs", [])) + 1),
         "isDraft": True, "headRefOid": head(h), "isCrossRepository": False, "headRefName": h,
-        "baseRefName": args[args.index("--base") + 1]})
+        "baseRefName": args[args.index("--base") + 1], "body": body})
     save(); sys.exit()
+if args[:1] == ["api"] and "/pulls/" in " ".join(args):
+    path = next(a for a in args[1:] if "/pulls/" in a)
+    pr = state.get("prs", [])[int(path.rsplit("/", 1)[1]) - 1]
+    if "PATCH" in args:
+        pr["body"] = json.loads(sys.stdin.read())["body"]
+        pr.setdefault("edits", 0)
+        pr["edits"] += 1
+    save(); print(json.dumps(pr)); sys.exit()
 save(); print("unexpected gh call", args, file=sys.stderr); sys.exit(2)
 '''
 

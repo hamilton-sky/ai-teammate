@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from managed import checkpoint, ci, contract, lineage, policy
+from managed import checkpoint, ci, contract, lineage, policy, steps
 from managed.contract import ContractError
 
 HEAD = "a" * 40
@@ -133,7 +133,12 @@ class Policy(unittest.TestCase):
             "everything": {"paths": ["**"]},
             "absolute": {"paths": ["/etc/passwd"]},
             "leading wildcard": {"paths": ["*/.github/x"]},
-            "repair allowed": {"flow": {"FLOW_ON_REPAIR": "allow"}},
+            "repair auto": {"flow": {"FLOW_ON_REPAIR": "auto"}},
+            "ask anyone": {"flow": {"FLOW_ON_ASK_USER": "agent"}},
+            "zero sessions": {"max_sessions": 0},
+            "too many sessions": {"max_sessions": 9},
+            "sessions string": {"max_sessions": "4"},
+            "auto publish string": {"auto_publish": "yes"},
             "replan": {"flow": {"FLOW_ON_REPLAN": "auto"}},
             "unknown setting": {"flow": {"FLOW_TRUST": "x"}},
             "two lanes": {"flow": {"FLOW_LANES": "2"}},
@@ -146,6 +151,16 @@ class Policy(unittest.TestCase):
         for label, changes in cases.items():
             with self.subTest(label), self.assertRaises(ContractError):
                 policy.validate(self.good(**changes), "owner", "target")
+
+    def test_unattended_choices_are_opt_in(self):
+        value = policy.validate(self.good(), "owner", "target")
+        self.assertEqual((value["flow"]["FLOW_ON_ASK_USER"], value["flow"]["FLOW_ON_REPAIR"]), ("stop", "stop"))
+        self.assertEqual((value["max_sessions"], value["auto_publish"]), (4, False))
+        trusted = policy.validate(self.good(flow={"FLOW_ON_ASK_USER": "po", "FLOW_ON_REPAIR": "allow"},
+                                            max_sessions=8, auto_publish=True), "owner", "target")
+        self.assertEqual((trusted["flow"]["FLOW_ON_ASK_USER"], trusted["flow"]["FLOW_ON_REPAIR"]), ("po", "allow"))
+        self.assertEqual(trusted["flow"]["FLOW_ON_REPLAN"], "stop", "a re-plan always needs a person")
+        self.assertEqual((trusted["max_sessions"], trusted["auto_publish"]), (8, True))
 
     def test_policy_file_must_match_the_repository_name(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -362,3 +377,48 @@ class Checkpoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Unattended(unittest.TestCase):
+    """Auto-resume limits and what is shown about decisions agents made alone."""
+
+    class FakeJob:
+        def __init__(self, sessions, deadline="", drive="60", max_sessions=4):
+            self.sessions = sessions
+            self.env = {"MANAGED_DEADLINE": deadline} if deadline else {}
+            self.policy = {"max_sessions": max_sessions, "flow": {"FLOW_DRIVE_MINUTES": drive}}
+
+    def test_another_session_needs_room_in_sessions_and_time(self):
+        now = 1_000_000
+        self.assertEqual(steps.more_time(self.FakeJob(1), lambda: now), "")
+        self.assertIn("max_sessions", steps.more_time(self.FakeJob(4), lambda: now))
+        self.assertIn("max_sessions", steps.more_time(self.FakeJob(1, max_sessions=1), lambda: now))
+        fits = str(now + 70 * 60)
+        self.assertEqual(steps.more_time(self.FakeJob(1, fits), lambda: now), "")
+        self.assertIn("time", steps.more_time(self.FakeJob(1, str(now + 69 * 60)), lambda: now))
+        self.assertEqual(steps.more_time(self.FakeJob(1, str(now + 25 * 60), drive="15"), lambda: now), "")
+        with self.assertRaises(ContractError):
+            steps.more_time(self.FakeJob(1, "soon"), lambda: now)
+
+    def test_summary_counts_decisions_but_shows_no_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = Path(folder) / "result.json"
+            result.write_text(json.dumps({"status": "completed", "exit_code": 0, "attempt": 3}))
+            (Path(folder) / "review.json").write_text(json.dumps({
+                "assumptions": [{"ticket": "01-t", "question": "Secret question?", "answer": "Secret answer"},
+                                {"ticket": "bad ticket`", "question": "q", "answer": "a"}],
+                "repairs": [{"ticket": "02-t", "why": "Secret gap"}]}))
+            text = steps.summary("complete", result, 3, "")
+        self.assertIn("engine sessions in this job: `3`", text)
+        self.assertIn("answered by the product owner: `2` (tickets 01-t)", text)
+        self.assertIn("plan repairs: `1` (tickets 02-t)", text)
+        for private in ("Secret", "bad ticket"):
+            self.assertNotIn(private, text)
+
+    def test_draft_note_lists_each_decision_once_marked(self):
+        self.assertEqual(steps.decided_text({"assumptions": [], "repairs": []}), "")
+        text = steps.decided_text({"assumptions": [{"ticket": "01-t", "question": "Red\nor blue?", "answer": "Blue"}],
+                                   "repairs": [{"ticket": "02-t", "why": "missing check"}]})
+        self.assertTrue(text.startswith(steps.DECIDED))
+        self.assertIn('Ticket 01-t: asked "Red or blue?". Product owner: Blue', text)
+        self.assertIn("Ticket 02-t: plan repaired. missing check", text)
