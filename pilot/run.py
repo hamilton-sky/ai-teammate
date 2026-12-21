@@ -27,6 +27,7 @@ def capture(name, *command):
             FLOW_CLAUDE_STRUCTURED="1",
             FLOW_PLAN_REVISIONS="1",
             FLOW_PLAN_CHECKLIST="1",
+            FLOW_PLAN_DOCS_FIX="1",
             PATH=str(CONTROL / "adapter") + os.pathsep + env["PATH"],
         )
     with (results / name).open("wb") as out, (results / (name + ".err")).open("wb") as err:

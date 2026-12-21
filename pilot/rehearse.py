@@ -58,8 +58,18 @@ def execute(t, work, source):
         + "\n"
     )
     pre = (
-        PREPARE[: PREPARE.index('    print("PLAN: READY")')]
+        """import sys
+if sys.argv[1] == "feature-planner":
+    request = sys.stdin.read()
+    if "Read-only citation correction" in request:
+        print("SOURCE 2 https://docs.example/api")
+        print("PLAN: READY")
+        sys.exit()
+"""
+        + PREPARE[: PREPARE.index('    print("PLAN: READY")')]
         + f"""
+    if "Revise only the existing draft" in request:
+        (root / "map.md").write_text("# Map: f\\nAPI fact\\n")
     (root / "commands.md").write_text({cmd!r})
     (root / "spec.md").write_text({spec!r})
     for number, deps, letter in (("01", "-", "a"), ("02", "01", "b"), ("03", "02", "c")):
@@ -70,8 +80,12 @@ def execute(t, work, source):
     print("PLAN: READY")
     sys.exit()
 if sys.argv[1] == "plan-reviewer":
-    for n in range(1,19): print(f"CHECK {{n:02}} PASS fixture evidence")
-    print("PLAN-REVIEW: PASS")
+    body = Path(".feature-flow/state/draft/f/map.md").read_text()
+    sourced = "API fact https://docs.example/api" in body
+    for n in range(1,19):
+        decision = "FAIL" if n == 10 and not sourced else "PASS"
+        print(f"CHECK {{n:02}} {{decision}} fixture evidence")
+    print("PLAN-REVIEW: PASS" if sourced else "PLAN-REVIEW: FAIL")
     sys.exit()
 """
     )
@@ -126,7 +140,7 @@ else:
         lines=out.splitlines()
         last=lines.pop()
         if last=="STATUS: done": last=""
-        reply["structured_output"]=dict(body="\\n".join(lines) or "fixture",status="done",evidence="fixture",engineering=[],ask="",verdict=last)
+        reply["structured_output"]=dict(body="\\n".join(lines) or "fixture",status="fail" if last=="PLAN-REVIEW: FAIL" else "done",evidence="fixture",engineering=[],ask="",verdict=last)
 print(json.dumps(reply))
 """
     )
@@ -217,7 +231,11 @@ print(json.dumps(reply))
             assert json.loads((result / "retro.json").read_text())["outcome"] == r["outcome"]
             if op == "plan":
                 record = folder / "target/.feature-flow/state" / f"reviewed-{name}.json"
-                checks = json.loads(record.read_text())["checks"]
+                receipt = json.loads(record.read_text())
+                assert receipt["corrected"] == [10]
+                assert r["plan_revision"]["docs_fix"]["previous_digest"] != receipt["digest"]
+                assert r["execution_policy"]["FLOW_PLAN_DOCS_FIX"] == "1"
+                checks = receipt["checks"]
                 assert all(checks[str(n)]["decision"] == "PASS" for n in range(1, 19))
                 assert r["selected_route"] == "careful"
                 assert r["exit_code"] == 10
