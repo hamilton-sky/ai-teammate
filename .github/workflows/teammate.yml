@@ -204,7 +204,9 @@ jobs:
       - name: Install Claude Code and feature-flow
         run: |
           npm install -g @anthropic-ai/claude-code
-          claude plugin marketplace add https://github.com/hamilton-sky/feature-flow.git
+          # Pinned to the v0.75.11 tag so the engine's rename to Skywrights can't move it.
+          # The marketplace's plugin source is "./", so the plugin comes from the same tag.
+          claude plugin marketplace add https://github.com/hamilton-sky/skywrights.git#v0.75.11
           claude plugin install feature-flow@feature-flow
           claude --version
 
