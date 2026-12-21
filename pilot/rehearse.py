@@ -92,6 +92,13 @@ if sys.argv[1] == "plan-reviewer":
     tester = """import {existsSync} from 'node:fs';
 const ok=existsSync('web/test/clear-filters-integration.test.mjs') && ['01-a','02-b'].every(id=>existsSync('web/src/work-'+id+'.txt'));
 const ids='reset-active retained-city latest-search idle-reset rtl-access'.split(' ');
+if (!ok) {
+  console.log('FAILED  reset-active | clear filters');
+  console.log('        the clear control is present');
+  console.log('        0 !== 1');
+  console.log('FAILED  idle-reset | shows one control; then hides it');
+  console.log('        timed out waiting for the control to appear');
+}
 console.log('FLOW-VERIFICATION '+JSON.stringify({status:ok?'passed':'failed',failure_type:ok?null:'product',executed:5,passed:ok?5:0,failed:ok?0:5,skipped:0,errors:0}));
 console.log('FLOW-ACCEPTANCE '+JSON.stringify({passed:ok?ids:[],failed:ok?[]:ids}));
 process.exitCode=ok?0:1;
