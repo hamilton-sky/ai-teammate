@@ -10,6 +10,9 @@
 # run there (install dependencies here).
 setup: npm ci
 
+# The Node version to install before setup, like 24 (default: the runner's).
+# node-version: 24
+
 # Which agent the teammate starts: claude (default) or codex. Codex needs the
 # secret CODEX_API_KEY in ai-teammate.
 # agent: claude

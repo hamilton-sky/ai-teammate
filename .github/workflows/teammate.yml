@@ -201,12 +201,13 @@ jobs:
           # The work branch may hold agent commits, so its copy is not trusted.
           file="$RUNNER_TEMP/ai-teammate.yml"
           git show "origin/$BASE:.github/ai-teammate.yml" > "$file" 2>/dev/null || rm -f "$file"
-          setup=""; model=""; agent=claude; checks="[]"; wait=60; rounds=0; ci=true; again=1
+          setup=""; model=""; agent=claude; checks="[]"; wait=60; rounds=0; ci=true; again=1; node=""
           if [ -f "$file" ]; then
             setup=$(yq -r '.setup // ""' "$file")
             model=$(yq -r '.model // ""' "$file")
             agent=$(yq -r '.agent // "claude"' "$file")
             again=$(yq -r '.["check-rounds"] // 1' "$file")
+            node=$(yq -r '.["node-version"] // ""' "$file")
             [ "$(yq -r '.commands // ""' "$file")" = "" ] || echo "::warning::commands is retired and ignored: the agent reads skywrights/commands.md"
             checks=$(yq -o=json -I=0 '.checks // []' "$file")
             wait=$(yq -r '.["wait-minutes"] // 60' "$file")
@@ -223,16 +224,24 @@ jobs:
           [[ -z "$model" || "$model" =~ ^[A-Za-z0-9._-]+$ ]] || fail "bad model: $model"
           [[ "$agent" =~ ^(claude|codex)$ ]] || fail "agent must be claude or codex"
           [[ "$again" =~ ^[0-3]$ ]] || fail "check-rounds must be 0 to 3"
+          [[ -z "$node" || "$node" =~ ^[0-9]{1,2}(\.[0-9x]+){0,2}$ ]] || fail "node-version must look like 24 or 24.x"
           jq -e 'type == "array" and all(.[]; type == "string" and length > 0 and length <= 100 and (test("[[:cntrl:]]") | not))' <<< "$checks" > /dev/null || fail "checks must be a list of workflow names"
           {
             echo "setup<<EOF_SETUP"; echo "$setup"; echo "EOF_SETUP"
             echo "model=$model"
             echo "agent=$agent"
             echo "check-rounds=$again"
+            echo "node-version=$node"
             echo "checks=$checks"
             echo "wait-minutes=$wait"
             echo "wait-for-ci=$ci"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Install the Node version the target asks for
+        if: steps.config.outputs.node-version != ''
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ steps.config.outputs.node-version }}
 
       - name: Run the target's setup command
         if: steps.config.outputs.setup != ''
