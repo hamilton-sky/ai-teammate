@@ -122,6 +122,17 @@ class General(unittest.TestCase):
         for gone in ("markPullRequestReadyForReview", "fix_prompt", "--log-failed", "FIX_ROUNDS", "--force"):
             self.assertNotIn(gone, script)
 
+    def test_skywrights_is_pinned_and_the_old_plugin_is_gone(self):
+        wf = load("teammate.yml")
+        self.assertRegex(wf["env"]["SKYWRIGHTS"], r"^(skywrights==\d+\.\d+\.\d+|git\+https://github\.com/hamilton-sky/skywrights@[0-9a-f]{7,40})$")
+        body = text(wf)
+        for gone in ("feature-flow", "plugin install", "plugin marketplace"):
+            self.assertNotIn(gone, body)
+
+    def test_the_plan_counts_only_from_the_base_branch(self):
+        step = next(s for s in load("teammate.yml")["jobs"]["agent"]["steps"] if s.get("id") == "branch")
+        self.assertIn('contents/$plan?ref=$base', step["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,27 +1,31 @@
 # Copy this file into your repo as .github/ai-teammate.yml and edit it.
-# Optional. The teammate reads it on every run; it never reads inside your workflows.
+# Optional. The teammate reads it from your BASE branch on every run, never
+# from the work branch, and never reads inside your workflows.
+#
+# Your repo also needs Skywrights: run `skywrights init` there once and merge
+# what it writes (AGENTS.md, CLAUDE.md, skywrights/commands.md and the
+# skywrights job). The agent reads the book and your skywrights/commands.md.
 
-# Runs on the teammate's runner before feature-flow starts, so the quick
-# checks in commands.md can run (install dependencies here).
+# Runs on the teammate's runner before the agent starts, so your tests can
+# run there (install dependencies here).
 setup: npm ci
 
-# Your approved quick checks for every feature (see templates/commands.md).
-commands: .github/ai-teammate/commands.md
+# Which agent the teammate starts: claude (default) or codex. Codex needs the
+# secret CODEX_API_KEY in ai-teammate.
+# agent: claude
 
-# Optional: the Claude model for the teammate. Leave out for the default.
-# model: claude-sonnet-5-5
+# Optional: the model for the agent. Leave out for the default.
+# model: claude-sonnet-5-6
 
-# Read from your BASE branch, never from the work branch.
-# Two levels of checks:
-#  - quick: commands.md, run by feature-flow after every ticket, inside the
-#    teammate's run, before anything is pushed.
-#  - full: your own workflows on the push of ai/<feature>. With wait-for-ci,
-#    the teammate waits for them; only `success` counts. The PR always stays
-#    a draft, and nothing repairs red CI automatically.
+# How many times a "fix it" from `skywrights check` goes back to the agent
+# before the push (0 to 3, default 1). "needs you" never goes back: only you
+# can settle it.
+# check-rounds: 1
 
 # Wait for your workflows after the push (default true). Set false when your
 # CI is slow: the draft is reported as unverified and your CI reports on the
-# PR by itself.
+# PR by itself. When your repo has the skywrights job, the teammate also waits
+# for its answer on the pull request.
 # wait-for-ci: true
 
 # The names of your workflows (the `name:` at the top of each workflow file)
@@ -30,8 +34,5 @@ commands: .github/ai-teammate/commands.md
 # checks:
 #   - CI
 
-# How long to wait for them, in minutes, per round (default 60).
+# How long to wait for them, in minutes (default 60).
 # wait-minutes: 60
-
-# fix-rounds is retired: it is ignored with a warning. Use the managed path
-# (docs/managed.md) for a new, approved delivery instead.

@@ -1,4 +1,4 @@
-# How AI teammate works with Feature Flow
+# How AI teammate works with Skywrights and Feature Flow
 
 [Workflow comparison](../README.md) · [Managed operations](managed.md) · [Pilot operations](../pilot/README.md) · [Feature Flow CI](https://github.com/hamilton-sky/feature-flow/blob/main/docs/ci.md)
 
@@ -6,24 +6,36 @@ Feature Flow manages the work inside a checkout. AI teammate decides when to run
 
 ## General workflow
 
+AI teammate starts the agent. The agent reads the [Skywrights](https://github.com/hamilton-sky/skywrights) book and does the work. `skywrights check` decides. Each part has one job.
+
 ```mermaid
 flowchart TD
-    Start[Brief and target] --> Setup[App checkout, base-branch config, target setup]
-    Setup --> Skill[Claude Code runs Feature Flow skill once]
-    Skill -->|error or no commits| Stop[Fail. Nothing pushed]
-    Skill -->|clean exit| Push[Plain push and create or update draft]
-    Push -->|rejected| Stop
+    Start[Brief and target] --> Step{Plan merged on base, or mode fix?}
+    Step -->|no| Plan[Agent writes skywrights/plans/feature.md only]
+    Plan -->|other files changed, error| Stop[Fail. Nothing pushed]
+    Plan --> PlanPR[Push ai/plan-feature, open plan PR]
+    PlanPR --> Yes[Person merges the plan: the yes]
+    Yes -->|start again| Step
+    Step -->|yes| Build[Agent builds, names the plan in each commit]
+    Build -->|error or no commits| Stop
+    Build --> Check{skywrights check}
+    Check -->|fix it, rounds left| Build
+    Check -->|broken| Stop
+    Check -->|pass, fix it, needs you| Push[Plain push, create or update draft]
+    Push -->|fix it or needs you| Told[Draft, fix-it or needs-you]
     Push --> Wait{Wait for CI?}
     Wait -->|no| Unverified[Draft, unverified]
-    Wait -->|yes| CI{Required checks on exact SHA, branch, push event}
-    CI -->|all success| Verified[Draft, verified]
+    Wait -->|yes| CI{Required checks, then the skywrights job}
+    CI -->|all success, review pass| Verified[Draft, verified]
     CI -->|any other conclusion| Failed[Draft, failed]
     CI -->|missing or timeout| Pending[Draft, pending]
 ```
 
-[teammate.yml](../.github/workflows/teammate.yml) validates owner, feature name, optional base and mode. It continues an existing `ai/<feature>` branch or starts one from the base. It reads `.github/ai-teammate.yml` from the base branch, never from the work branch. The job installs Claude Code and the marketplace plugin and invokes the CLI through [teammate-loop.sh](../scripts/teammate-loop.sh).
+[teammate.yml](../.github/workflows/teammate.yml) validates owner, feature name, optional base and mode. It picks the step: the plan counts only once it is merged into the base branch. It reads `.github/ai-teammate.yml` from the base branch, never from the work branch. The job installs the pinned Skywrights release and Claude Code or Codex, and runs [teammate-loop.sh](../scripts/teammate-loop.sh).
 
-The loop pushes only after Claude exits cleanly. It never forces, marks ready or repairs CI from logs. `fix-rounds` is ignored. This path cannot read a structured engine decision, so its drafts remain unverified work. [Offline tests](../tests/general/test_loop.py) cover each transition.
+The plan step may change only `skywrights/plans/<feature>.md`; it opens a normal pull request, because merging it is the person's yes. The build step runs `skywrights check` on the runner before the push. "fix it" goes back to the agent at most `check-rounds` times, with the check's answer as data. "needs you" never goes back. The work is pushed as a draft either way, so it isn't lost with the runner. When the target has the skywrights job, its status on the pull request is the last word. The loop never forces, marks ready or repairs CI from logs. `fix-rounds` and `commands` are ignored. [Offline tests](../tests/general/test_loop.py) cover each transition.
+
+The agent opens no pull request itself: it gets no GitHub credentials, and the loop pushes and opens the pull request after it exits. This keeps the Skywrights rule that the agent can't set its own status or change workflows.
 
 ## Managed workflow
 
@@ -100,13 +112,14 @@ The controller runs trusted tasks and project commands. Review the baseline, pri
 
 | Setting in this repository | Used by |
 | --- | --- |
-| `CLAUDE_CODE_OAUTH_TOKEN` secret | Both workflows use Claude Code. The general workflow also accepts `ANTHROPIC_API_KEY` as a fallback. |
+| `CLAUDE_CODE_OAUTH_TOKEN` secret | All workflows use Claude Code. The general workflow also accepts `ANTHROPIC_API_KEY` as a fallback. |
+| `CODEX_API_KEY` secret | The general workflow, for targets with `agent: codex` |
 | `TEAMMATE_APP_PRIVATE_KEY` secret | GitHub App authentication for the target installation |
 | `TEAMMATE_APP_ID` | The general workflow reads a repository variable with a built-in fallback. The pilot and the managed path read a repository secret. Configure both consistently. |
 | `TEAMMATE_CHECKPOINT_RECIPIENT` variable, `TEAMMATE_CHECKPOINT_KEY` secret | The managed path's own checkpoint key pair, in the `ai-teammate-managed` and `ai-teammate-publish` environments. Never the pilot's. |
 | `BAATRA_PILOT_BASELINE` environment variable | Reviewed full SHA on Baatra main for the entire experiment. Setup stops if the pin is absent or main moves. |
 | `BAATRA_CHECKPOINT_KEY` environment secret | The pilot's restore step on main, using the private identity corresponding to [the public recipient](../pilot/recipient.txt) |
 
-The general loop removes the App private key and GitHub tokens from Claude's command environment. Its controller still has write access in the same job. The managed path separates these: the producer job holds only Claude credentials, and write access exists only in the publish job, which runs no target code. See [permissions per job](managed.md#permissions-per-job). In the pilot, the preflight App probe requests read permissions only. Planning and execution receive Claude credentials in the session step. A separate publish dispatch requests contents and pull-request write access and Actions read access only for Baatra.
+The general loop removes the App private key and GitHub tokens from the agent's command environment, and the other vendor's key too. Its controller still has write access in the same job. The managed path separates these: the producer job holds only Claude credentials, and write access exists only in the publish job, which runs no target code. See [permissions per job](managed.md#permissions-per-job). In the pilot, the preflight App probe requests read permissions only. Planning and execution receive Claude credentials in the session step. A separate publish dispatch requests contents and pull-request write access and Actions read access only for Baatra.
 
 Keep repository and environment access restricted. The pilot's operator must independently verify the expected digest, full ticket inventory, latest attempt and product behavior. Credentials stay in the controller. Never place private keys or raw state in the target, public workflow outputs or issue text. Download the encrypted evidence before its retention period ends. A fresh run with missing or stale evidence must stop.
