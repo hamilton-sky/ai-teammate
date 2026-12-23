@@ -247,13 +247,27 @@ jobs:
         if: steps.config.outputs.setup != ''
         env:
           SETUP: ${{ steps.config.outputs.setup }}
+          # Outside this user's home, so the agent's user can use the browsers too.
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
         run: bash -euo pipefail -c "$SETUP"
+
+      - name: Make a user for the agent
+        run: |
+          # A process of the same user can read the loop's starting environment,
+          # which holds the App's private key. The agent runs as this user instead.
+          sudo useradd --create-home --shell /bin/bash teammate-agent
+          # It may pass through the folders above the checkout and the teammate's
+          # folder, without listing them.
+          for d in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/ai-teammate"; do
+            while [ "$d" != / ]; do sudo chmod o+x "$d"; d=$(dirname "$d"); done
+          done
 
       - name: Install Skywrights and the agent
         env:
           AGENT: ${{ steps.config.outputs.agent }}
         run: |
-          pipx install "$SKYWRIGHTS"
+          # Outside this user's home, so the agent's user can run it too.
+          sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install "$SKYWRIGHTS"
           skywrights --version
           if [ "$AGENT" = codex ]; then
             npm install -g @openai/codex
@@ -276,6 +290,8 @@ jobs:
           REPO_NAME: ${{ steps.inputs.outputs.name }}
           BRANCH: ${{ steps.branch.outputs.branch }}
           BASE: ${{ steps.branch.outputs.base }}
+          AGENT_USER: teammate-agent
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
           STEP: ${{ steps.branch.outputs.step }}
           PLAN: ${{ steps.branch.outputs.plan }}
           HAS_JOB: ${{ steps.branch.outputs.has-job }}

@@ -77,19 +77,56 @@ gha() { GH_TOKEN=$TOKEN gh api "$@"; }
 # Runs Claude Code or Codex headless. GitHub tokens and the app key are left
 # out of its environment; it commits but never pushes. Succeeds only when the
 # process exits 0 and, for Claude, its JSON reports no error.
+# The agent runs as its own user (AGENT_USER), because a process of the same
+# user can read this loop's starting environment in /proc/<pid>/environ, and
+# that holds the App's private key. It gets a clean environment with only its
+# own vendor key, and owns the checkout and $DIR only while it runs. Without
+# AGENT_USER (offline tests, a local try) it runs as this user with the
+# credentials removed from its own environment.
+as_agent() {
+  if [ -z "${AGENT_USER:-}" ]; then
+    if [ "$AGENT" = codex ]; then
+      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY "$@"
+    else
+      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CODEX_API_KEY "$@"
+    fi
+    return
+  fi
+  local keep=(PATH="$PATH" HOME="$(eval echo "~$AGENT_USER")" LANG=C.UTF-8 CI=true)
+  [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] || keep+=(PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH")
+  if [ "$AGENT" = codex ]; then
+    keep+=(CODEX_API_KEY="${CODEX_API_KEY:-}")
+  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    keep+=(CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN")
+  else
+    keep+=(ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}")
+  fi
+  sudo -n -u "$AGENT_USER" env -i "${keep[@]}" "$@"
+}
+
+# The agent owns the checkout while it runs. In $DIR it may write only the
+# summary and Codex's last message; the loop keeps the rest, also the files
+# that receive the agent's output.
+hand_over() {
+  [ -n "${AGENT_USER:-}" ] || return 0
+  local own="$AGENT_USER:" label=$2
+  [ "$1" = agent ] || own="$(id -u):$(id -g)"
+  touch "$DIR/summary.md" "$DIR/agent-$label.last"
+  sudo -n chown -R "$own" "$PWD" "$DIR/summary.md" "$DIR/agent-$label.last"
+}
+
 agent_run() {
   local prompt_file=$1 label=$2 out="$DIR/agent-$2.json" rc
   log "$AGENT: $label"
+  hand_over agent "$label"
   set +e
   if [ "$AGENT" = codex ]; then
-    env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY \
-      codex exec --sandbox workspace-write --ephemeral --skip-git-repo-check \
+    as_agent codex exec --sandbox workspace-write --ephemeral --skip-git-repo-check \
         --add-dir "$DIR" --json -o "$DIR/agent-$label.last" \
         ${MODEL:+--model "$MODEL"} - < "$prompt_file" > "$out" 2> "$DIR/agent-$label.err"
     rc=$?
   else
-    env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CODEX_API_KEY \
-      claude -p "$(cat "$prompt_file")" \
+    as_agent claude -p "$(cat "$prompt_file")" \
         --permission-mode auto \
         --max-turns 300 \
         --add-dir "$DIR" \
@@ -98,6 +135,7 @@ agent_run() {
     rc=$?
   fi
   set -e
+  hand_over back "$label"
   # Print only the outcome: the run log of this public repo is public.
   if [ "$AGENT" = codex ]; then
     echo "exit: $rc"
@@ -449,7 +487,8 @@ case "$RESULT" in
   needs-you)
     comment "$(results_comment "every required check passed on this commit.$said Only you can settle it (without a reviewer key, the review always asks you). The PR stays a draft.")"
     result needs-you
-    exit 1 ;;
+    # In report mode the job blocks nothing, so a run where everything else passed ends green.
+    case "$REVIEW" in "report only: "*) exit 0 ;; *) exit 1 ;; esac ;;
   *)
     comment "$(results_comment "checks are missing or still running after $WAIT_MINUTES minutes.$said The PR stays a draft.")"
     result pending

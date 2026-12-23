@@ -102,6 +102,23 @@ codes = s.get("check", [0])
 print("synthetic check answer")
 sys.exit(codes[min(n, len(codes)) - 1])
 """,
+    # sudo: run "-u USER cmd..." as this user and record it; chown is only recorded.
+    "sudo": r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ.get("STUB_DIR", "/tmp"), "sudo.jsonl").open("a") as f:
+    f.write(json.dumps({"args": args}) + "\n")
+assert args[0] == "-n", args
+args = args[1:]
+if args[0] == "chown":
+    sys.exit(0)
+assert args[0] == "-u", args
+cmd = args[2:]
+if cmd[:2] == ["env", "-i"]:  # the stubs find their scenario through STUB_DIR
+    cmd[2:2] = ["STUB_DIR=" + os.environ["STUB_DIR"]]
+os.execvp(cmd[0], cmd)
+""",
     "openssl": "#!/bin/sh\ncat >/dev/null\nprintf 'c2lnbmF0dXJl'\n",
     "sleep": "#!/bin/sh\nexit 0\n",
     # A fake clock: every read of the epoch moves time forward one minute.
@@ -359,6 +376,14 @@ class Check(unittest.TestCase):
                 loop.run(CHECKS='["CI"]', HAS_JOB="true")
                 self.assertEqual(loop.outputs().get("result"), result)
 
+    def test_report_only_needs_you_ends_green_and_needs_you_red(self):
+        for description, code in (("report only: needs you", 0), ("needs you", 1)):
+            with self.subTest(description=description):
+                loop = Loop(self, runs=[green()],
+                            statuses=[{"context": "skywrights", "state": "success", "description": description}])
+                done = loop.run(CHECKS='["CI"]', HAS_JOB="true")
+                self.assertEqual(done.returncode != 0, bool(code), done.stdout)
+
     def test_no_answer_from_the_skywrights_job_is_pending(self):
         loop = Loop(self, runs=[green()], statuses=[{"context": "skywrights", "state": "pending"}])
         done = loop.run(CHECKS='["CI"]', HAS_JOB="true")
@@ -394,6 +419,26 @@ class Isolation(unittest.TestCase):
         self.assertNotIn("GITHUB_ACTIONS", env)
         self.assertNotIn("GITHUB_EVENT_PATH", env)
         self.assertNotIn("GITHUB_EVENT_PATH", loop.calls("skywrights")[0]["env"])
+
+    def test_agent_runs_as_its_own_user_with_a_clean_environment(self):
+        loop = Loop(self, runs=[green()])
+        done = loop.run(CHECKS='["CI"]', AGENT_USER="nobody", CLAUDE_CODE_OAUTH_TOKEN="claude-secret",
+                        CODEX_API_KEY="codex-secret", GITHUB_ACTIONS="true")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        call = loop.calls("claude")[0]
+        self.assertEqual(call["env"].get("CLAUDE_CODE_OAUTH_TOKEN"), "claude-secret")
+        self.assertEqual(sorted(set(call["env"]) - {"STUB_DIR", "PWD", "SHLVL", "_", "PLAYWRIGHT_BROWSERS_PATH"}),
+                         ["CI", "CLAUDE_CODE_OAUTH_TOKEN", "HOME", "LANG", "PATH"])
+        for name in ("APP_PRIVATE_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CODEX_API_KEY", "GITHUB_OUTPUT", "TARGET"):
+            self.assertNotIn(name, call["env"])
+        self.assertNotIn(KEY, json.dumps(call["env"]))
+        sudo = [c["args"] for c in loop.calls("sudo")]
+        runs = [a for a in sudo if a[1] == "-u"]
+        self.assertEqual(runs[0][:5], ["-n", "-u", "nobody", "env", "-i"])
+        owners = [a[3] for a in sudo if a[1] == "chown"]
+        self.assertEqual(owners[0], "nobody:", "the agent owns the checkout while it runs")
+        self.assertNotEqual(owners[-1], "nobody:", "and gives it back before the push")
+        self.assertIn(str(loop.work), sudo[[a[1] for a in sudo].index("chown")])
 
     def test_push_never_forces_over_an_unexpected_remote_head(self):
         loop = Loop(self, runs=[green()])
