@@ -136,6 +136,7 @@ plan_prompt() {
 
 Your step: the plan only. Read \`skywrights get plan\`, then the code this touches.
 - Write the plan to $PLAN with the five parts the page names. Change no other file.
+  "Done when" and "Files" are each a list of first-level bullets: the check reads only those.
 - Commit it with the message "Plan: $FEATURE". Don't build anything: the person merges the plan, and that is the yes.
 - Then write a short pull request text to $DIR/summary.md: the goal in one sentence, and every assumption you made.
 STEP
@@ -161,7 +162,8 @@ If the fix grows past 3 files or touches a protected file, stop and say so in th
 STEP
     fi
     cat <<STEP
-- Run the repo's tests (the Test line in skywrights/commands.md), then \`skywrights check\`. Fix what it lists under
+- Run the repo's tests (the Test line in skywrights/commands.md), then \`skywrights check\` (not \`--tests\`: that
+  one runs only in the pull request's own test job). Fix what it lists under
   "To fix" and answer what it says the reviewer will ask. Commit everything.
 - When you finish, or if you stop, write a short summary for the pull request to $DIR/summary.md: what you built,
   how you checked it, and anything a reviewer should look at.
