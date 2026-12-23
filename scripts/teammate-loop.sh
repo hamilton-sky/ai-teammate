@@ -429,6 +429,7 @@ if [ "$RESULT" = verified ] && [ "$HAS_JOB" = true ]; then
   case "$REVIEW" in
     pass|"report only: pass") ;;
     "") RESULT=pending ;;
+    "needs you"|"report only: needs you") RESULT=needs-you ;;
     *) RESULT=failed ;;
   esac
 fi
@@ -444,6 +445,10 @@ case "$RESULT" in
     comment "$(results_comment "checks failed or the review didn't pass.$said No automatic repair runs; the PR stays a draft.")"
     result failed
     echo "### Failed checks: $GITHUB_SERVER_URL/$TARGET/pull/$PR" >> "$GITHUB_STEP_SUMMARY"
+    exit 1 ;;
+  needs-you)
+    comment "$(results_comment "every required check passed on this commit.$said Only you can settle it (without a reviewer key, the review always asks you). The PR stays a draft.")"
+    result needs-you
     exit 1 ;;
   *)
     comment "$(results_comment "checks are missing or still running after $WAIT_MINUTES minutes.$said The PR stays a draft.")"

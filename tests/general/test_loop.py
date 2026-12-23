@@ -351,7 +351,8 @@ class Check(unittest.TestCase):
 
     def test_the_skywrights_job_decides_on_github(self):
         for description, result in (("pass", "verified"), ("report only: pass", "verified"),
-                                     ("fix it", "failed"), ("report only: needs you", "failed")):
+                                     ("fix it", "failed"), ("report only: fix it", "failed"),
+                                     ("needs you", "needs-you"), ("report only: needs you", "needs-you")):
             with self.subTest(description=description):
                 loop = Loop(self, runs=[green()],
                             statuses=[{"context": "skywrights", "state": "success", "description": description}])

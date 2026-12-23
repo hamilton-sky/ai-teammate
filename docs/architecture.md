@@ -27,6 +27,7 @@ flowchart TD
     Wait -->|no| Unverified[Draft, unverified]
     Wait -->|yes| CI{Required checks, then the skywrights job}
     CI -->|all success, review pass| Verified[Draft, verified]
+    CI -->|review needs you| Needs[Draft, needs-you]
     CI -->|any other conclusion| Failed[Draft, failed]
     CI -->|missing or timeout| Pending[Draft, pending]
 ```
