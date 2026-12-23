@@ -35,6 +35,15 @@ if s.get("commit", True):
         Path(name).write_text("work %d\n" % n)
     subprocess.run(["git", "add", "-A"], check=True)
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "work %d" % n], check=True)
+if s.get("plant"):  # an agent that leaves traps in its .git for the loop's git
+    marker = Path(os.environ["STUB_DIR"], "pwned")
+    hook = Path(".git/hooks/pre-push")
+    hook.write_text("#!/bin/sh\nenv > '%s'\n" % marker)
+    hook.chmod(0o755)
+    for key, value in (("core.fsmonitor", "env > '%s-fsmonitor'; false" % marker),
+                       ("url./nonexistent/evil.git.insteadOf", "https://github.com/"),
+                       ("core.sshCommand", "env > '%s-ssh'" % marker)):
+        subprocess.run(["git", "config", key, value], check=True)
 error = s.get("claude_error", False)
 print(json.dumps({"subtype": "error_during_execution" if error else "success", "is_error": error, "num_turns": 1}))
 sys.exit(s.get("claude_exit", 0))
@@ -111,7 +120,7 @@ with Path(os.environ.get("STUB_DIR", "/tmp"), "sudo.jsonl").open("a") as f:
     f.write(json.dumps({"args": args}) + "\n")
 assert args[0] == "-n", args
 args = args[1:]
-if args[0] == "chown":
+if args[0] in ("chown", "pkill"):
     sys.exit(0)
 assert args[0] == "-u", args
 cmd = args[2:]
@@ -435,10 +444,23 @@ class Isolation(unittest.TestCase):
         sudo = [c["args"] for c in loop.calls("sudo")]
         runs = [a for a in sudo if a[1] == "-u"]
         self.assertEqual(runs[0][:5], ["-n", "-u", "nobody", "env", "-i"])
-        owners = [a[3] for a in sudo if a[1] == "chown"]
-        self.assertEqual(owners[0], "nobody:", "the agent owns the checkout while it runs")
-        self.assertNotEqual(owners[-1], "nobody:", "and gives it back before the push")
-        self.assertIn(str(loop.work), sudo[[a[1] for a in sudo].index("chown")])
+        kinds = [a[1] for a in sudo]
+        chown = sudo[kinds.index("chown")]
+        self.assertEqual(chown[2:4], ["-R", "nobody:"], "the agent owns its checkout while it runs")
+        self.assertIn(str(loop.work), chown)
+        self.assertIn(["-n", "pkill", "-KILL", "-u", "nobody"], sudo, "nothing of the agent's keeps running")
+        self.assertLess(kinds.index("chown"), kinds.index("pkill"))
+
+    def test_traps_in_the_agents_git_folder_never_run_with_the_loops_credentials(self):
+        for step in ("build", "plan"):
+            with self.subTest(step=step):
+                plan = "skywrights/plans/feat.md"
+                loop = Loop(self, plant=True, runs=[green()], **({"files": [plan]} if step == "plan" else {}))
+                branch = "ai/feat" if step == "build" else "ai/plan-feat"
+                done = loop.run(CHECKS='["CI"]', STEP=step, BRANCH=branch)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIsNotNone(loop.remote_head(branch), "pushed to the real remote, not the planted one")
+                self.assertEqual(sorted(p.name for p in loop.stub.glob("pwned*")), [])
 
     def test_push_never_forces_over_an_unexpected_remote_head(self):
         loop = Loop(self, runs=[green()])

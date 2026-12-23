@@ -45,19 +45,21 @@ HAS_JOB=${HAS_JOB:-false}
 # token is kept and its mask is printed to the log rather than captured.
 TOKEN=""
 TOKEN_AT=0
+# The App's private key goes into a file only this user can read, and out of
+# the environment, so no process this loop starts (git included) inherits it.
+KEYFILE="$RUNNER_TEMP/teammate-app-key.pem"
+( umask 077; printf '%s\n' "$APP_PRIVATE_KEY" > "$KEYFILE" )
+unset APP_PRIVATE_KEY
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 ensure_token() {
   local now; now=$(date +%s)
   if [ -n "$TOKEN" ] && [ $((now - TOKEN_AT)) -lt 2400 ]; then return; fi
-  local keyfile="$RUNNER_TEMP/app-key.pem"
-  ( umask 077; printf '%s\n' "$APP_PRIVATE_KEY" > "$keyfile" )
   local header payload unsigned sig jwt inst
   header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
   [[ "$APP_ID" =~ ^[0-9]+$ ]] || { echo "::error::APP_ID must be a number"; exit 1; }
   payload=$(printf '{"iat":%d,"exp":%d,"iss":%d}' $((now - 60)) $((now + 540)) "$APP_ID" | b64url)
   unsigned="$header.$payload"
-  sig=$(printf '%s' "$unsigned" | openssl dgst -sha256 -sign "$keyfile" | b64url)
-  rm -f "$keyfile"
+  sig=$(printf '%s' "$unsigned" | openssl dgst -sha256 -sign "$KEYFILE" | b64url)
   jwt="$unsigned.$sig"
   echo "::add-mask::$jwt"
   inst=$(curl -fsSL -H "Authorization: Bearer $jwt" -H "Accept: application/vnd.github+json" \
@@ -104,21 +106,58 @@ as_agent() {
   sudo -n -u "$AGENT_USER" env -i "${keep[@]}" "$@"
 }
 
-# The agent owns the checkout while it runs. In $DIR it may write only the
-# summary and Codex's last message; the loop keeps the rest, also the files
-# that receive the agent's output.
+# The agent owns its checkout ($WORK) while it runs, and may write in $DIR
+# only the summary, Codex's last message and its own folder $OUT. Afterwards
+# every process of its user is stopped. The loop never runs git in $WORK
+# again: the agent could have left hooks or settings in its .git there.
 hand_over() {
   [ -n "${AGENT_USER:-}" ] || return 0
-  local own="$AGENT_USER:" label=$2
-  [ "$1" = agent ] || own="$(id -u):$(id -g)"
-  touch "$DIR/summary.md" "$DIR/agent-$label.last"
-  sudo -n chown -R "$own" "$PWD" "$DIR/summary.md" "$DIR/agent-$label.last"
+  if [ "$1" = agent ]; then
+    touch "$DIR/summary.md" "$DIR/agent-$2.last"
+    sudo -n chown -R "$AGENT_USER:" "$WORK" "$OUT" "$DIR/summary.md" "$DIR/agent-$2.last"
+  else
+    sudo -n pkill -KILL -u "$AGENT_USER" || true
+  fi
+}
+
+# A clean clone, made before the agent starts. The checks, the push and the
+# pull request all happen here.
+prepare_clean() {
+  local name value head
+  CLEAN="$RUNNER_TEMP/teammate-clean"
+  rm -rf "$CLEAN"
+  git init -q -b teammate-start "$CLEAN"
+  git -C "$CLEAN" fetch -q "$WORK" "+refs/remotes/origin/*:refs/remotes/origin/*" "+HEAD:refs/heads/$BRANCH"
+  if head=$(git -C "$WORK" symbolic-ref -q refs/remotes/origin/HEAD); then
+    git -C "$CLEAN" symbolic-ref refs/remotes/origin/HEAD "$head"
+  fi
+  for name in user.name user.email; do
+    if value=$(git -C "$WORK" config --get "$name"); then git -C "$CLEAN" config "$name" "$value"; fi
+  done
+  git -C "$CLEAN" checkout -q "$BRANCH"
+}
+
+# Bring the agent's commits into the clean clone as a bundle, which is only
+# data. Fails when there is nothing new or the commits don't start at START.
+collect() {
+  local bundle="$OUT/$1.bundle" before
+  before=$(git -C "$CLEAN" rev-parse HEAD)
+  if [ -n "$(cd "$WORK" && as_agent git status --porcelain 2>/dev/null)" ]; then
+    echo "::warning::the agent left uncommitted files; they are not pushed and not checked"
+  fi
+  (cd "$WORK" && as_agent git bundle create -q "$bundle" "$START..HEAD") > /dev/null 2>&1 || return 1
+  [ -f "$bundle" ] && [ ! -L "$bundle" ] || return 1
+  git -C "$CLEAN" fetch -q "$bundle" HEAD || return 1
+  git -C "$CLEAN" merge-base --is-ancestor "$START" FETCH_HEAD || { echo "::error::the agent's commits don't start where the run started"; return 1; }
+  [ "$(git -C "$CLEAN" rev-parse FETCH_HEAD)" != "$before" ] || return 1
+  git -C "$CLEAN" reset -q --hard FETCH_HEAD
 }
 
 agent_run() {
   local prompt_file=$1 label=$2 out="$DIR/agent-$2.json" rc
   log "$AGENT: $label"
   hand_over agent "$label"
+  cd "$WORK"
   set +e
   if [ "$AGENT" = codex ]; then
     as_agent codex exec --sandbox workspace-write --ephemeral --skip-git-repo-check \
@@ -135,6 +174,7 @@ agent_run() {
     rc=$?
   fi
   set -e
+  cd "$CLEAN"
   hand_over back "$label"
   # Print only the outcome: the run log of this public repo is public.
   if [ "$AGENT" = codex ]; then
@@ -370,7 +410,12 @@ wait_for_review() {
 
 # ---------------------------------------------------------------- the run
 ensure_token   # fail early if the app cannot reach the target
+WORK=$PWD
 START=$(git rev-parse HEAD)
+OUT="$DIR/agent-out"
+mkdir -p "$OUT"
+prepare_clean
+cd "$CLEAN"
 PR=""
 
 if [ "$STEP" = plan ]; then
@@ -380,6 +425,7 @@ if [ "$STEP" = plan ]; then
     result failed
     exit 1
   fi
+  collect plan || true
   changed=$(git diff --name-only "$START" HEAD)
   if [ "$changed" != "$PLAN" ]; then
     echo "::error::the plan step must change only $PLAN; it changed: ${changed:-nothing}. Nothing was pushed."
@@ -404,15 +450,10 @@ if ! agent_run "$DIR/prompt-build.md" build; then
   result failed
   exit 1
 fi
-if [ "$(git rev-parse HEAD)" = "$START" ]; then
+if ! collect build; then
   echo "::error::the agent made no commits; nothing to push"
   result failed
   exit 1
-fi
-# Anything left uncommitted would be checked here but never pushed.
-if [ -n "$(git status --porcelain)" ]; then
-  echo "::warning::the agent left uncommitted files; they are not pushed and not checked"
-  git -c user.name=ai-teammate -c user.email=ai-teammate@invalid stash push -u -q -m "uncommitted agent files"
 fi
 
 rounds=0
@@ -420,12 +461,10 @@ run_check
 while [ "$CHECK_WORD" = "fix it" ] && [ "$rounds" -lt "$CHECK_ROUNDS" ]; do
   rounds=$((rounds + 1))
   again_prompt
-  before=$(git rev-parse HEAD)
-  if ! agent_run "$DIR/prompt-again.md" "again-$rounds" || [ "$(git rev-parse HEAD)" = "$before" ]; then
+  if ! agent_run "$DIR/prompt-again.md" "again-$rounds" || ! collect "again-$rounds"; then
     echo "::warning::round $rounds changed nothing"
     break
   fi
-  [ -z "$(git status --porcelain)" ] || git -c user.name=ai-teammate -c user.email=ai-teammate@invalid stash push -u -q -m "uncommitted agent files, round $rounds"
   run_check
 done
 if [ -z "$CHECK_WORD" ]; then
