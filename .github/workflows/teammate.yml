@@ -2,22 +2,27 @@
 #
 # Start it from this repo's Actions tab ("AI teammate" -> "Run workflow"), or
 # from outside with a repository_dispatch event of type "teammate-start".
-# It:
+# AI Teammate starts the agent (Claude Code or Codex, `agent:` in the target's
+# .github/ai-teammate.yml). The agent reads the Skywrights book and does the
+# work. `skywrights check` decides. It:
 #   1. mints a GitHub App token for the target repo only
-#   2. checks out the target repo and the branch ai/<feature>
-#      (continues it if it exists, else creates it from the base branch)
+#   2. picks the step: no approved plan skywrights/plans/<feature>.md on the
+#      base branch -> plan; a plan there, or mode fix -> build
 #   3. reads .github/ai-teammate.yml from the BASE branch (never from the
 #      work branch an agent may have written) and runs its setup command
-#   4. runs the feature-flow skill once inside Claude Code
-#   5. pushes ai/<feature> only when that run ended without an error, opens
-#      or updates a DRAFT PR, and optionally waits for the target's own CI
+#   4. plan: the agent writes the plan only, pushed to ai/plan-<feature> as a
+#      pull request. Merging it is the person's yes. Start again to build.
+#      build: the agent builds on ai/<feature>; `skywrights check` runs before
+#      the push; a DRAFT PR is opened or updated; optionally waits for the
+#      target's own CI and its skywrights job
 #
 # It never marks a PR ready, repairs CI from logs, merges or force-pushes.
-# For approval, encrypted recovery and verified publication use the managed
-# workflow (managed.yml); see docs/migration.md.
+# The managed (managed.yml) and Baatra pilot paths still run the old Feature
+# Flow 0.75.11 engine; see docs/migration.md.
 #
 # Secrets live only in this repo:
 #   CLAUDE_CODE_OAUTH_TOKEN  (from `claude setup-token`; or ANTHROPIC_API_KEY)
+#   CODEX_API_KEY            (only for targets with `agent: codex`)
 #   TEAMMATE_APP_PRIVATE_KEY (the GitHub App's private key)
 # and the variable TEAMMATE_APP_ID. A target repo only needs the app installed.
 name: AI teammate
@@ -43,7 +48,7 @@ on:
         required: true
         type: string
       mode:
-        description: "How careful to be"
+        description: "fix: up to 3 files, no plan. The others plan first (small and careful work like feature)"
         required: false
         type: choice
         options: [feature, small, careful, fix]
@@ -54,6 +59,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # The Skywrights release the teammate installs. Pinned; change it on purpose.
+  SKYWRIGHTS: skywrights==1.0.0
 
 concurrency:
   group: ai-teammate-${{ inputs.repo || github.event.client_payload.repo }}-${{ inputs.feature || github.event.client_payload.feature }}
@@ -82,6 +91,7 @@ jobs:
         env:
           HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_CODEX: ${{ secrets.CODEX_API_KEY != '' }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           # Accept "baatra" or "hamilton-sky/baatra", but only repos of this owner.
@@ -91,7 +101,7 @@ jobs:
           case "$MODE" in feature|small|careful|fix) ;; *) fail "mode must be feature, small, careful or fix; got: $MODE" ;; esac
           [ -z "$BASE_IN" ] || [[ "$BASE_IN" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || fail "base is not a valid branch name: $BASE_IN"
           [ -n "${BRIEF// /}" ] || fail "brief is empty"
-          [ "$HAS_OAUTH" = "true" ] || [ "$HAS_API_KEY" = "true" ] || fail "add the secret CLAUDE_CODE_OAUTH_TOKEN to ai-teammate"
+          [ "$HAS_OAUTH" = "true" ] || [ "$HAS_API_KEY" = "true" ] || [ "$HAS_CODEX" = "true" ] || fail "add the secret CLAUDE_CODE_OAUTH_TOKEN (or CODEX_API_KEY) to ai-teammate"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "full=$OWNER/$name" >> "$GITHUB_OUTPUT"
 
@@ -111,9 +121,22 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TARGET: ${{ steps.inputs.outputs.full }}
         run: |
-          base="$BASE_IN"
-          [ -n "$base" ] || base=$(gh api "repos/$TARGET" --jq .default_branch)
-          branch="ai/$FEATURE"
+          default=$(gh api "repos/$TARGET" --jq .default_branch)
+          base="${BASE_IN:-$default}"
+          plan="skywrights/plans/$FEATURE.md"
+          # The plan counts as approved only once it is merged into the base.
+          if [ "$MODE" = fix ]; then
+            step=build; plan=""; branch="ai/$FEATURE"
+          elif gh api "repos/$TARGET/contents/$plan?ref=$base" --silent 2>/dev/null; then
+            step=build; branch="ai/$FEATURE"
+          else
+            step=plan; branch="ai/plan-$FEATURE"
+          fi
+          echo "Step: $step${plan:+ (plan $plan)}"
+          if [ "$step" = plan ] && gh api "repos/$TARGET/branches/$branch" --silent 2>/dev/null; then
+            echo "::error::a plan for $FEATURE is waiting on $branch. Merge its pull request to say yes, then start again to build. To plan again, delete the branch first."
+            exit 1
+          fi
           if gh api "repos/$TARGET/branches/$branch" --silent 2>/dev/null; then
             echo "Continuing the existing branch $branch"
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -123,8 +146,17 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "checkout=$base" >> "$GITHUB_OUTPUT"
           fi
+          if gh api "repos/$TARGET/contents/.github/workflows/skywrights.yml?ref=$base" --silent 2>/dev/null; then
+            echo "has-job=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TARGET has no skywrights job yet (run \`skywrights init\` there); only its own CI decides on GitHub"
+            echo "has-job=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "default=$default" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "step=$step" >> "$GITHUB_OUTPUT"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
       - name: Check out ${{ steps.inputs.outputs.full }}
         uses: actions/checkout@v4
@@ -148,12 +180,15 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           BRANCH: ${{ steps.branch.outputs.branch }}
+          DEFAULT: ${{ steps.branch.outputs.default }}
         run: |
           # Move the teammate's scripts out of the target's tree.
           mkdir -p "$RUNNER_TEMP/ai-teammate"
           cp .ai-teammate-tools/scripts/teammate-loop.sh "$RUNNER_TEMP/ai-teammate/"
           rm -rf .ai-teammate-tools
           git checkout -B "$BRANCH"
+          # skywrights check reads the rules and plans from the default branch.
+          git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$DEFAULT"
           user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
@@ -166,11 +201,14 @@ jobs:
           # The work branch may hold agent commits, so its copy is not trusted.
           file="$RUNNER_TEMP/ai-teammate.yml"
           git show "origin/$BASE:.github/ai-teammate.yml" > "$file" 2>/dev/null || rm -f "$file"
-          setup=""; model=""; commands=""; checks="[]"; wait=60; rounds=0; ci=true
+          setup=""; model=""; agent=claude; checks="[]"; wait=60; rounds=0; ci=true; again=1; node=""
           if [ -f "$file" ]; then
             setup=$(yq -r '.setup // ""' "$file")
             model=$(yq -r '.model // ""' "$file")
-            commands=$(yq -r '.commands // ""' "$file")
+            agent=$(yq -r '.agent // "claude"' "$file")
+            again=$(yq -r '.["check-rounds"] // 1' "$file")
+            node=$(yq -r '.["node-version"] // ""' "$file")
+            [ "$(yq -r '.commands // ""' "$file")" = "" ] || echo "::warning::commands is retired and ignored: the agent reads skywrights/commands.md"
             checks=$(yq -o=json -I=0 '.checks // []' "$file")
             wait=$(yq -r '.["wait-minutes"] // 60' "$file")
             rounds=$(yq -r '.["fix-rounds"] // 0' "$file")
@@ -184,43 +222,81 @@ jobs:
           [ "$rounds" = 0 ] || echo "::warning::fix-rounds is retired and ignored: no automatic repair runs from CI logs"
           [[ "$ci" =~ ^(true|false)$ ]] || fail "wait-for-ci must be true or false"
           [[ -z "$model" || "$model" =~ ^[A-Za-z0-9._-]+$ ]] || fail "bad model: $model"
-          [[ -z "$commands" || "$commands" =~ ^[A-Za-z0-9._/-]+$ && "$commands" != *..* ]] || fail "bad commands path: $commands"
+          [[ "$agent" =~ ^(claude|codex)$ ]] || fail "agent must be claude or codex"
+          [[ "$again" =~ ^[0-3]$ ]] || fail "check-rounds must be 0 to 3"
+          [[ -z "$node" || "$node" =~ ^[0-9]{1,2}(\.[0-9x]+){0,2}$ ]] || fail "node-version must look like 24 or 24.x"
           jq -e 'type == "array" and all(.[]; type == "string" and length > 0 and length <= 100 and (test("[[:cntrl:]]") | not))' <<< "$checks" > /dev/null || fail "checks must be a list of workflow names"
           {
             echo "setup<<EOF_SETUP"; echo "$setup"; echo "EOF_SETUP"
             echo "model=$model"
-            echo "commands=$commands"
+            echo "agent=$agent"
+            echo "check-rounds=$again"
+            echo "node-version=$node"
             echo "checks=$checks"
             echo "wait-minutes=$wait"
             echo "wait-for-ci=$ci"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Install the Node version the target asks for
+        if: steps.config.outputs.node-version != ''
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ steps.config.outputs.node-version }}
+
       - name: Run the target's setup command
         if: steps.config.outputs.setup != ''
         env:
           SETUP: ${{ steps.config.outputs.setup }}
+          # Outside this user's home, so the agent's user can use the browsers too.
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
         run: bash -euo pipefail -c "$SETUP"
 
-      - name: Install Claude Code and feature-flow
+      - name: Make a user for the agent
         run: |
-          npm install -g @anthropic-ai/claude-code
-          claude plugin marketplace add https://github.com/hamilton-sky/feature-flow.git
-          claude plugin install feature-flow@feature-flow
-          claude --version
+          # A process of the same user can read the loop's starting environment,
+          # which holds the App's private key. The agent runs as this user instead.
+          sudo useradd --create-home --shell /bin/bash teammate-agent
+          # It may pass through the folders above the checkout and the teammate's
+          # folder, without listing them.
+          for d in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/ai-teammate"; do
+            while [ "$d" != / ]; do sudo chmod o+x "$d"; d=$(dirname "$d"); done
+          done
 
-      - name: Build, push a draft, check CI
+      - name: Install Skywrights and the agent
+        env:
+          AGENT: ${{ steps.config.outputs.agent }}
+        run: |
+          # Outside this user's home, so the agent's user can run it too.
+          sudo PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install "$SKYWRIGHTS"
+          skywrights --version
+          if [ "$AGENT" = codex ]; then
+            npm install -g @openai/codex
+            codex --version
+          else
+            npm install -g @anthropic-ai/claude-code
+            claude --version
+          fi
+
+      - name: Plan or build, check, push, wait for CI
         id: loop
         env:
           # The subscription token wins when both are set.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
+          CODEX_API_KEY: ${{ steps.config.outputs.agent == 'codex' && secrets.CODEX_API_KEY || '' }}
           APP_ID: ${{ vars.TEAMMATE_APP_ID || '6095347' }}
           APP_PRIVATE_KEY: ${{ secrets.TEAMMATE_APP_PRIVATE_KEY }}
           TARGET: ${{ steps.inputs.outputs.full }}
           REPO_NAME: ${{ steps.inputs.outputs.name }}
           BRANCH: ${{ steps.branch.outputs.branch }}
           BASE: ${{ steps.branch.outputs.base }}
-          COMMANDS: ${{ steps.config.outputs.commands }}
+          AGENT_USER: teammate-agent
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
+          STEP: ${{ steps.branch.outputs.step }}
+          PLAN: ${{ steps.branch.outputs.plan }}
+          HAS_JOB: ${{ steps.branch.outputs.has-job }}
+          AGENT: ${{ steps.config.outputs.agent }}
+          CHECK_ROUNDS: ${{ steps.config.outputs.check-rounds }}
           MODEL: ${{ steps.config.outputs.model }}
           CHECKS: ${{ steps.config.outputs.checks }}
           WAIT_MINUTES: ${{ steps.config.outputs.wait-minutes }}
@@ -229,6 +305,6 @@ jobs:
         run: |
           export DIR="$RUNNER_TEMP/ai-teammate"
           # The brief lives outside the repo, so the working tree stays clean
-          # (feature-flow stops on a dirty tree).
+          # and `skywrights check` sees only the agent's work.
           printf '%s\n' "$BRIEF" > "$DIR/brief.md"
           bash "$DIR/teammate-loop.sh"

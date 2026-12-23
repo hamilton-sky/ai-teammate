@@ -1,7 +1,7 @@
 """Offline behavior tests for scripts/teammate-loop.sh.
 
 Each test runs the real script against a disposable bare remote with stubbed claude, gh, curl,
-openssl and sleep. Nothing reaches GitHub or a model.
+openssl, sleep and skywrights. Nothing reaches GitHub or a model.
 """
 
 import json
@@ -18,19 +18,32 @@ TOKEN = "ghs_synthetic_installation_token"
 KEY = "-----BEGIN SYNTHETIC KEY-----"
 
 STUBS = {
-    # Claude: commit (or not) and exit as the scenario says. Records its environment.
+    # The agent: commit (or not) and exit as the scenario says. Records its argv, prompt and environment.
     "claude": r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 from pathlib import Path
+me = Path(sys.argv[0]).name
 s = json.loads(Path(os.environ["STUB_DIR"], "scenario.json").read_text())
-log = Path(os.environ["STUB_DIR"], "claude.jsonl")
+log = Path(os.environ["STUB_DIR"], me + ".jsonl")
+prompt = sys.stdin.read() if me == "codex" else sys.argv[sys.argv.index("-p") + 1]
 with log.open("a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)}) + "\n")
+    f.write(json.dumps({"argv": sys.argv[1:], "prompt": prompt, "env": dict(os.environ)}) + "\n")
 n = sum(1 for _ in log.open())
 if s.get("commit", True):
-    Path("work-%d.txt" % n).write_text("work\n")
+    for name in s.get("files", ["work-%d.txt" % n]):
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text("work %d\n" % n)
     subprocess.run(["git", "add", "-A"], check=True)
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "work %d" % n], check=True)
+if s.get("plant"):  # an agent that leaves traps in its .git for the loop's git
+    marker = Path(os.environ["STUB_DIR"], "pwned")
+    hook = Path(".git/hooks/pre-push")
+    hook.write_text("#!/bin/sh\nenv > '%s'\n" % marker)
+    hook.chmod(0o755)
+    for key, value in (("core.fsmonitor", "env > '%s-fsmonitor'; false" % marker),
+                       ("url./nonexistent/evil.git.insteadOf", "https://github.com/"),
+                       ("core.sshCommand", "env > '%s-ssh'" % marker)):
+        subprocess.run(["git", "config", key, value], check=True)
 error = s.get("claude_error", False)
 print(json.dumps({"subtype": "error_during_execution" if error else "success", "is_error": error, "num_turns": 1}))
 sys.exit(s.get("claude_exit", 0))
@@ -70,6 +83,8 @@ elif re.search(r"/pulls/\d+$", path):
     out({"number": 7, "node_id": "PR_node"})
 elif path.endswith("/comments"):
     out({})
+elif "/statuses" in path:
+    out(s.get("statuses", []))
 elif "/actions/runs?" in path:
     sha = re.search(r"head_sha=([0-9a-f]+)", path).group(1)
     runs = [dict(r, head_sha=r.get("head_sha", sha)) for r in s.get("runs", [])]
@@ -82,6 +97,37 @@ import json, sys
 url = [a for a in sys.argv[1:] if a.startswith("https://")][0]
 print(json.dumps({"id": 42} if url.endswith("/installation") else {"token": "%s"}))
 """ % TOKEN,
+    # skywrights check: one exit code per call, from the scenario; the last one repeats.
+    "skywrights": r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+d = Path(os.environ["STUB_DIR"])
+s = json.loads((d / "scenario.json").read_text())
+log = d / "skywrights.jsonl"
+with log.open("a") as f:
+    f.write(json.dumps({"args": sys.argv[1:], "env": dict(os.environ)}) + "\n")
+n = sum(1 for _ in log.open())
+codes = s.get("check", [0])
+print("synthetic check answer")
+sys.exit(codes[min(n, len(codes)) - 1])
+""",
+    # sudo: run "-u USER cmd..." as this user and record it; chown is only recorded.
+    "sudo": r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ.get("STUB_DIR", "/tmp"), "sudo.jsonl").open("a") as f:
+    f.write(json.dumps({"args": args}) + "\n")
+assert args[0] == "-n", args
+args = args[1:]
+if args[0] in ("chown", "pkill"):
+    sys.exit(0)
+assert args[0] == "-u", args
+cmd = args[2:]
+if cmd[:2] == ["env", "-i"]:  # the stubs find their scenario through STUB_DIR
+    cmd[2:2] = ["STUB_DIR=" + os.environ["STUB_DIR"]]
+os.execvp(cmd[0], cmd)
+""",
     "openssl": "#!/bin/sh\ncat >/dev/null\nprintf 'c2lnbmF0dXJl'\n",
     "sleep": "#!/bin/sh\nexit 0\n",
     # A fake clock: every read of the epoch moves time forward one minute.
@@ -100,7 +146,7 @@ class Loop:
         test.addCleanup(shutil.rmtree, self.tmp, True)
         self.stub = self.tmp / "stub"
         self.stub.mkdir()
-        for name, body in STUBS.items():
+        for name, body in dict(STUBS, codex=STUBS["claude"]).items():
             path = self.stub / name
             path.write_text(body)
             path.chmod(0o755)
@@ -126,9 +172,10 @@ class Loop:
         base.update(
             PATH=str(self.stub) + os.pathsep + os.environ["PATH"],
             STUB_DIR=str(self.stub),
-            TARGET="owner/target", OWNER="owner", REPO_NAME="target", FEATURE="feat", MODE="feature",
+            TARGET="owner/target", OWNER="owner", REPO_NAME="target", FEATURE="feat", STEP="build",
+            PLAN="skywrights/plans/feat.md", AGENT="claude", CHECK_ROUNDS="1", HAS_JOB="false",
             BRANCH="ai/feat", BASE="main", DIR=str(self.dir), RUN_URL="https://example.invalid/run",
-            COMMANDS="", MODEL="", CHECKS="[]", WAIT_MINUTES="1", FIX_ROUNDS="2", WAIT_FOR_CI="true",
+            MODEL="", CHECKS="[]", WAIT_MINUTES="1", FIX_ROUNDS="2", WAIT_FOR_CI="true",
             APP_ID="1", APP_PRIVATE_KEY=KEY, RUNNER_TEMP=str(self.tmp), GITHUB_OUTPUT=str(self.output),
             GITHUB_STEP_SUMMARY=str(self.summary), GITHUB_SERVER_URL="https://github.com",
             GH_TOKEN="ambient-gh-token", GITHUB_TOKEN="ambient-github-token",
@@ -142,8 +189,8 @@ class Loop:
         self.done = done
         return done
 
-    def remote_head(self):
-        out = subprocess.run(["git", "ls-remote", str(self.remote), "refs/heads/ai/feat"], capture_output=True,
+    def remote_head(self, branch="ai/feat"):
+        out = subprocess.run(["git", "ls-remote", str(self.remote), "refs/heads/" + branch], capture_output=True,
                              text=True).stdout.split()
         return out[0] if out else None
 
@@ -155,6 +202,9 @@ class Loop:
     def calls(self, name):
         path = self.stub / (name + ".jsonl")
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def pr_created(self):
+        return [c["args"] for c in self.calls("gh") if "repos/owner/target/pulls" in c["args"] and "POST" in c["args"]]
 
     def marked_ready(self):
         return any(c["args"][1:2] == ["graphql"] for c in self.calls("gh"))
@@ -242,6 +292,114 @@ class UnsafeTransitions(unittest.TestCase):
         self.assertEqual(loop.outputs().get("result"), "failed")
 
 
+class Plan(unittest.TestCase):
+    PLAN = "skywrights/plans/feat.md"
+
+    def test_plan_only_is_pushed_as_its_own_pull_request(self):
+        loop = Loop(self, files=[self.PLAN])
+        done = loop.run(STEP="plan", BRANCH="ai/plan-feat")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(loop.outputs().get("result"), "planned")
+        self.assertIsNotNone(loop.remote_head("ai/plan-feat"))
+        created = loop.pr_created()
+        self.assertEqual(len(created), 1)
+        self.assertIn("draft=false", created[0], "the person merges the plan: that is the yes")
+        self.assertIn("title=Plan: feat", created[0])
+        self.assertEqual(loop.calls("skywrights"), [], "nothing to check before the plan is approved")
+        prompt = loop.calls("claude")[0]["prompt"]
+        self.assertIn("skywrights get plan", prompt)
+        self.assertIn(self.PLAN, prompt)
+
+    def test_plan_step_that_changes_other_files_is_not_pushed(self):
+        loop = Loop(self, files=[self.PLAN, "src/app.py"])
+        done = loop.run(STEP="plan", BRANCH="ai/plan-feat")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIsNone(loop.remote_head("ai/plan-feat"))
+
+    def test_plan_step_without_a_plan_is_not_pushed(self):
+        loop = Loop(self, commit=False)
+        done = loop.run(STEP="plan", BRANCH="ai/plan-feat")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIsNone(loop.remote_head("ai/plan-feat"))
+
+
+class Check(unittest.TestCase):
+    def test_build_prompt_names_the_book_and_the_plan_line(self):
+        loop = Loop(self, runs=[green()])
+        loop.run(CHECKS='["CI"]')
+        prompt = loop.calls("claude")[0]["prompt"]
+        self.assertIn("skywrights book", prompt)
+        self.assertIn("Plan: skywrights/plans/feat.md", prompt)
+        self.assertIn("skywrights check", prompt)
+
+    def test_fix_without_a_plan_says_so(self):
+        loop = Loop(self, runs=[green()])
+        loop.run(CHECKS='["CI"]', PLAN="")
+        prompt = loop.calls("claude")[0]["prompt"]
+        self.assertIn("plan:skip", prompt)
+        self.assertNotIn("Plan: skywrights/plans", prompt)
+
+    def test_fix_it_goes_back_to_the_agent_once_then_passes(self):
+        loop = Loop(self, check=[1, 0], runs=[green()])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(loop.calls("claude")), 2)
+        self.assertIn("check.txt", loop.calls("claude")[1]["prompt"])
+        self.assertEqual(loop.outputs().get("result"), "verified")
+
+    def test_still_fix_it_is_pushed_as_a_draft_and_fails(self):
+        loop = Loop(self, check=[1], runs=[green()])
+        done = loop.run(CHECKS='["CI"]', CHECK_ROUNDS="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(len(loop.calls("claude")), 2, "at most CHECK_ROUNDS more rounds")
+        self.assertEqual(loop.outputs().get("result"), "fix-it")
+        self.assertIsNotNone(loop.remote_head(), "the work isn't lost with the runner")
+        self.assertIn("draft=true", loop.pr_created()[0])
+        self.assertFalse(loop.marked_ready())
+
+    def test_no_rounds_means_no_second_agent_run(self):
+        loop = Loop(self, check=[1], runs=[green()])
+        loop.run(CHECKS='["CI"]', CHECK_ROUNDS="0")
+        self.assertEqual(len(loop.calls("claude")), 1)
+
+    def test_needs_you_is_pushed_and_waits_for_the_person(self):
+        loop = Loop(self, check=[2], runs=[green()])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(len(loop.calls("claude")), 1, "only the person can settle needs-you")
+        self.assertEqual(loop.outputs().get("result"), "needs-you")
+
+    def test_a_broken_check_pushes_nothing(self):
+        loop = Loop(self, check=[3], runs=[green()])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIsNone(loop.remote_head())
+
+    def test_the_skywrights_job_decides_on_github(self):
+        for description, result in (("pass", "verified"), ("report only: pass", "verified"),
+                                     ("fix it", "failed"), ("report only: fix it", "failed"),
+                                     ("needs you", "needs-you"), ("report only: needs you", "needs-you")):
+            with self.subTest(description=description):
+                loop = Loop(self, runs=[green()],
+                            statuses=[{"context": "skywrights", "state": "success", "description": description}])
+                loop.run(CHECKS='["CI"]', HAS_JOB="true")
+                self.assertEqual(loop.outputs().get("result"), result)
+
+    def test_report_only_needs_you_ends_green_and_needs_you_red(self):
+        for description, code in (("report only: needs you", 0), ("needs you", 1)):
+            with self.subTest(description=description):
+                loop = Loop(self, runs=[green()],
+                            statuses=[{"context": "skywrights", "state": "success", "description": description}])
+                done = loop.run(CHECKS='["CI"]', HAS_JOB="true")
+                self.assertEqual(done.returncode != 0, bool(code), done.stdout)
+
+    def test_no_answer_from_the_skywrights_job_is_pending(self):
+        loop = Loop(self, runs=[green()], statuses=[{"context": "skywrights", "state": "pending"}])
+        done = loop.run(CHECKS='["CI"]', HAS_JOB="true")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(loop.outputs().get("result"), "pending")
+
+
 class Isolation(unittest.TestCase):
     def test_claude_gets_no_github_credentials(self):
         loop = Loop(self, runs=[green()])
@@ -251,6 +409,58 @@ class Isolation(unittest.TestCase):
             self.assertNotIn(name, env)
         self.assertNotIn(TOKEN, json.dumps(env))
         self.assertNotIn(KEY, json.dumps(env))
+
+    def test_codex_gets_no_github_or_claude_credentials(self):
+        loop = Loop(self, runs=[green()])
+        done = loop.run(CHECKS='["CI"]', AGENT="codex", CLAUDE_CODE_OAUTH_TOKEN="claude-secret", CODEX_API_KEY="k")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        call = loop.calls("codex")[0]
+        for name in ("APP_PRIVATE_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+            self.assertNotIn(name, call["env"])
+        self.assertEqual(call["env"]["CODEX_API_KEY"], "k")
+        self.assertIn("skywrights book", call["prompt"])
+        self.assertEqual(loop.calls("claude"), [])
+
+    def test_agent_and_check_never_see_ai_teammates_event_file(self):
+        loop = Loop(self, runs=[green()])
+        loop.run(CHECKS='["CI"]', GITHUB_ACTIONS="true", GITHUB_EVENT_PATH="/tmp/ai-teammate-event.json")
+        env = loop.calls("claude")[0]["env"]
+        self.assertNotIn("GITHUB_ACTIONS", env)
+        self.assertNotIn("GITHUB_EVENT_PATH", env)
+        self.assertNotIn("GITHUB_EVENT_PATH", loop.calls("skywrights")[0]["env"])
+
+    def test_agent_runs_as_its_own_user_with_a_clean_environment(self):
+        loop = Loop(self, runs=[green()])
+        done = loop.run(CHECKS='["CI"]', AGENT_USER="nobody", CLAUDE_CODE_OAUTH_TOKEN="claude-secret",
+                        CODEX_API_KEY="codex-secret", GITHUB_ACTIONS="true")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        call = loop.calls("claude")[0]
+        self.assertEqual(call["env"].get("CLAUDE_CODE_OAUTH_TOKEN"), "claude-secret")
+        self.assertEqual(sorted(set(call["env"]) - {"STUB_DIR", "PWD", "SHLVL", "_", "PLAYWRIGHT_BROWSERS_PATH"}),
+                         ["CI", "CLAUDE_CODE_OAUTH_TOKEN", "HOME", "LANG", "PATH"])
+        for name in ("APP_PRIVATE_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CODEX_API_KEY", "GITHUB_OUTPUT", "TARGET"):
+            self.assertNotIn(name, call["env"])
+        self.assertNotIn(KEY, json.dumps(call["env"]))
+        sudo = [c["args"] for c in loop.calls("sudo")]
+        runs = [a for a in sudo if a[1] == "-u"]
+        self.assertEqual(runs[0][:5], ["-n", "-u", "nobody", "env", "-i"])
+        kinds = [a[1] for a in sudo]
+        chown = sudo[kinds.index("chown")]
+        self.assertEqual(chown[2:4], ["-R", "nobody:"], "the agent owns its checkout while it runs")
+        self.assertIn(str(loop.work), chown)
+        self.assertIn(["-n", "pkill", "-KILL", "-u", "nobody"], sudo, "nothing of the agent's keeps running")
+        self.assertLess(kinds.index("chown"), kinds.index("pkill"))
+
+    def test_traps_in_the_agents_git_folder_never_run_with_the_loops_credentials(self):
+        for step in ("build", "plan"):
+            with self.subTest(step=step):
+                plan = "skywrights/plans/feat.md"
+                loop = Loop(self, plant=True, runs=[green()], **({"files": [plan]} if step == "plan" else {}))
+                branch = "ai/feat" if step == "build" else "ai/plan-feat"
+                done = loop.run(CHECKS='["CI"]', STEP=step, BRANCH=branch)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIsNotNone(loop.remote_head(branch), "pushed to the real remote, not the planted one")
+                self.assertEqual(sorted(p.name for p in loop.stub.glob("pwned*")), [])
 
     def test_push_never_forces_over_an_unexpected_remote_head(self):
         loop = Loop(self, runs=[green()])

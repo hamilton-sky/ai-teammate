@@ -1,3 +1,17 @@
+# Migrating
+
+## The general workflow moved to Skywrights 1.0
+
+| Before | Now |
+| --- | --- |
+| Claude Code ran the `feature-flow` marketplace plugin, installed from the repo's main branch | The pinned Skywrights release is installed with pipx; Claude Code or Codex (`agent:`) reads its book |
+| One run planned and built | Two runs: the plan as its own pull request (merge = yes), then the build. Mode `fix` builds up to 3 files without a plan. `small` and `careful` plan like `feature` |
+| `commands:` in `.github/ai-teammate.yml` and `templates/commands.md` | Ignored with a warning. Run `skywrights init` in the target; the agent reads `skywrights/commands.md` |
+| Push after a clean exit | Also `skywrights check` before the push; "fix it" goes back to the agent up to `check-rounds` times |
+| Results `verified`, `failed`, `pending`, `unverified` | Also `planned`, `fix-it` and `needs-you` |
+
+To roll back, revert the commit "Move the general teammate to Skywrights 1.0". The managed and pilot paths are not touched by it and still pin Feature Flow 0.75.11: Skywrights 1.0 has no `run --ci`, `resume` or `publish`, so they can't move to it as they are.
+
 # Migrating to the managed connector
 
 [Managed operations](managed.md) · [Architecture](architecture.md)
@@ -9,7 +23,7 @@
 | Callers | Actions tab dispatch; `repository_dispatch` type `teammate-start` (scripted `gh api .../dispatches`) | Owner-only dispatch on main |
 | Inputs | `repo`, `base`, `feature`, `brief`, `mode` (`feature`, `small`, `careful`, `fix`) | `operation`, `prior_run`, `approval`, `reviewed` |
 | Outputs | job outputs `pr-number`, `result` (`green`, `red`, `none`, `pending`, `built`) | encrypted `checkpoint` artifact |
-| Target config | `.github/ai-teammate.yml` (`setup`, `commands`, `model`, `checks`, `wait-minutes`, `fix-rounds`, `wait-for-ci`), `templates/commands.md` | fixed task, scope and baseline variable |
+| Target config | `.github/ai-teammate.yml` (`setup`, `commands`, `model`, `checks`, `wait-minutes`, `fix-rounds`, `wait-for-ci`), `templates/commands.md` (both retired since Skywrights 1.0) | fixed task, scope and baseline variable |
 | Secrets | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `TEAMMATE_APP_PRIVATE_KEY`, variable `TEAMMATE_APP_ID` | `CLAUDE_CODE_OAUTH_TOKEN`, `TEAMMATE_APP_ID`, `TEAMMATE_APP_PRIVATE_KEY`, `BAATRA_CHECKPOINT_KEY` |
 | Permissions | `contents: read`; App token with installation permissions in the same job as Claude | `contents: read`, `actions: read`; read-only probe; separate write token for publish |
 | Retry policy | up to 5 automatic fix rounds from raw CI logs; same job | none; each step a fresh dispatch |
@@ -54,7 +68,7 @@ The pilot (`pilot/`, `.github/workflows/baatra-pilot.yml`) is untouched by this 
 | Engine | Executable | Status | Evidence |
 | --- | --- | --- | --- |
 | Feature Flow 0.75.11 (released, pinned by SHA-256) | `feature-flow` | Baseline. Synthetic offline cases pass. | `tests/managed/test_lifecycle.py` |
-| Skywrights candidate | `skywrights`, legacy `feature-flow` alias | **Pending**: no trusted local build yet | `tests/managed/test_candidate.py` (skips until `SKYWRIGHTS_WHEEL` and its SHA-256 are supplied) |
+| Skywrights 0.76+ candidate | `skywrights` (no `feature-flow` alias) | **Not planned**: 1.0 dropped `run --ci`, `resume` and `publish`, which this path needs | `tests/managed/test_candidate.py` (skips until `SKYWRIGHTS_WHEEL` and its SHA-256 are supplied) |
 | Earlier Feature Flow releases | `feature-flow` | Not supported by the managed path | The pilot pins its own version |
 
 A synthetic pass shows the connector and the engine agree on the documented fields and exits. It does not prove behavior with a real launcher, model or target.
