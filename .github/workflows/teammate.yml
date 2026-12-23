@@ -64,7 +64,7 @@ env:
   # The Skywrights release the teammate installs. Pinned; change it on purpose.
   # 1.0 isn't on PyPI yet: until then this is the reviewed commit of the
   # branch claude/skywrights-1.0. Then: skywrights==1.0.0
-  SKYWRIGHTS: git+https://github.com/hamilton-sky/skywrights@af9caf38410c6394500db49c19fbe85e2938be06
+  SKYWRIGHTS: git+https://github.com/hamilton-sky/skywrights@1c94a1569b0bc9e0c079cb4dc7474c4158d4291a
 
 concurrency:
   group: ai-teammate-${{ inputs.repo || github.event.client_payload.repo }}-${{ inputs.feature || github.event.client_payload.feature }}

@@ -30,6 +30,11 @@ log() { echo "::group::$*"; }
 endlog() { echo "::endgroup::"; }
 result() { echo "result=$1" >> "$GITHUB_OUTPUT"; }
 AGENT=${AGENT:-claude}
+# This job runs in ai-teammate, so GitHub's event file describes ai-teammate,
+# not the target. Inside Actions skywrights reads the main branch from that
+# file; without these two it reads origin/HEAD, which the workflow points at
+# the target's default branch. Neither the agent nor the check needs them.
+unset GITHUB_ACTIONS GITHUB_EVENT_PATH
 CHECK_ROUNDS=${CHECK_ROUNDS:-1}
 HAS_JOB=${HAS_JOB:-false}
 

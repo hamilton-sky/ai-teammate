@@ -96,7 +96,7 @@ d = Path(os.environ["STUB_DIR"])
 s = json.loads((d / "scenario.json").read_text())
 log = d / "skywrights.jsonl"
 with log.open("a") as f:
-    f.write(json.dumps({"args": sys.argv[1:]}) + "\n")
+    f.write(json.dumps({"args": sys.argv[1:], "env": dict(os.environ)}) + "\n")
 n = sum(1 for _ in log.open())
 codes = s.get("check", [0])
 print("synthetic check answer")
@@ -385,6 +385,14 @@ class Isolation(unittest.TestCase):
         self.assertEqual(call["env"]["CODEX_API_KEY"], "k")
         self.assertIn("skywrights book", call["prompt"])
         self.assertEqual(loop.calls("claude"), [])
+
+    def test_agent_and_check_never_see_ai_teammates_event_file(self):
+        loop = Loop(self, runs=[green()])
+        loop.run(CHECKS='["CI"]', GITHUB_ACTIONS="true", GITHUB_EVENT_PATH="/tmp/ai-teammate-event.json")
+        env = loop.calls("claude")[0]["env"]
+        self.assertNotIn("GITHUB_ACTIONS", env)
+        self.assertNotIn("GITHUB_EVENT_PATH", env)
+        self.assertNotIn("GITHUB_EVENT_PATH", loop.calls("skywrights")[0]["env"])
 
     def test_push_never_forces_over_an_unexpected_remote_head(self):
         loop = Loop(self, runs=[green()])
