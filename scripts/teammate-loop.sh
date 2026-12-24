@@ -88,13 +88,14 @@ gha() { GH_TOKEN=$TOKEN gh api "$@"; }
 as_agent() {
   if [ -z "${AGENT_USER:-}" ]; then
     if [ "$AGENT" = codex ]; then
-      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY "$@"
+      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY \
+        PATH="$BOOK_BIN:$PATH" "$@"
     else
-      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CODEX_API_KEY "$@"
+      env -u APP_PRIVATE_KEY -u GH_TOKEN -u GITHUB_TOKEN -u CODEX_API_KEY PATH="$BOOK_BIN:$PATH" "$@"
     fi
     return
   fi
-  local keep=(PATH="$PATH" HOME="$(eval echo "~$AGENT_USER")" LANG=C.UTF-8 CI=true)
+  local keep=(PATH="$BOOK_BIN:$PATH" HOME="$(eval echo "~$AGENT_USER")" LANG=C.UTF-8 CI=true)
   [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] || keep+=(PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH")
   if [ "$AGENT" = codex ]; then
     keep+=(CODEX_API_KEY="${CODEX_API_KEY:-}")
@@ -153,6 +154,27 @@ collect() {
   git -C "$CLEAN" reset -q --hard FETCH_HEAD
 }
 
+# Which pages of the book the agent opened: a wrapper first on its PATH
+# writes each book, get and search call to $OUT/book.log. The agent can write
+# that file, so only plain page names are printed to the public log.
+book_wrapper() {
+  local real
+  real=$(command -v skywrights) || return 0
+  BOOK_BIN="$DIR/bin"
+  mkdir -p "$BOOK_BIN"
+  cat > "$BOOK_BIN/skywrights" <<WRAP
+#!/bin/sh
+case "\$1" in book|get|search) printf '%s\\n' "\$*" >> "$OUT/book.log" 2>/dev/null ;; esac
+exec "$real" "\$@"
+WRAP
+  chmod 755 "$BOOK_BIN/skywrights"
+}
+
+book_calls() {
+  [ -f "$OUT/book.log" ] && [ ! -L "$OUT/book.log" ] || { echo "Book: no calls"; return 0; }
+  echo "Book: $(grep -E '^(book|get|search)( [A-Za-z0-9:/._ -]{1,80})?$' "$OUT/book.log" | head -50 | paste -sd ';' -)"
+}
+
 agent_run() {
   local prompt_file=$1 label=$2 out="$DIR/agent-$2.json" rc
   log "$AGENT: $label"
@@ -176,6 +198,7 @@ agent_run() {
   set -e
   cd "$CLEAN"
   hand_over back "$label"
+  book_calls
   # Print only the outcome: the run log of this public repo is public.
   if [ "$AGENT" = codex ]; then
     echo "exit: $rc"
@@ -212,7 +235,8 @@ plan_prompt() {
     rules
     cat <<STEP
 
-Your step: the plan only. Read \`skywrights get plan\`, then the code this touches.
+Your step: the plan only. Read \`skywrights get plan\` and every other page the contents point to for this kind
+of change, then the code this touches.
 - Write the plan to $PLAN with the five parts the page names. Change no other file.
   "Done when" and "Files" are each a list of first-level bullets: the check reads only those.
 - Commit it with the message "Plan: $FEATURE". Don't build anything: the person merges the plan, and that is the yes.
@@ -414,6 +438,8 @@ WORK=$PWD
 START=$(git rev-parse HEAD)
 OUT="$DIR/agent-out"
 mkdir -p "$OUT"
+BOOK_BIN=""
+book_wrapper
 prepare_clean
 cd "$CLEAN"
 PR=""

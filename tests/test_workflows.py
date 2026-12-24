@@ -129,6 +129,10 @@ class General(unittest.TestCase):
         for gone in ("feature-flow", "plugin install", "plugin marketplace"):
             self.assertNotIn(gone, body)
 
+    def test_the_plan_step_skips_the_setup(self):
+        step = next(s for s in load("teammate.yml")["jobs"]["agent"]["steps"] if s["name"] == "Run the target's setup command")
+        self.assertIn("steps.branch.outputs.step == 'build'", step["if"])
+
     def test_the_plan_counts_only_from_the_base_branch(self):
         step = next(s for s in load("teammate.yml")["jobs"]["agent"]["steps"] if s.get("id") == "branch")
         self.assertIn('contents/$plan?ref=$base', step["run"])
