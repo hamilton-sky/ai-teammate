@@ -62,7 +62,7 @@ permissions:
 
 env:
   # The Skywrights release the teammate installs. Pinned; change it on purpose.
-  SKYWRIGHTS: skywrights==1.0.0
+  SKYWRIGHTS: skywrights==1.0.1
 
 concurrency:
   group: ai-teammate-${{ inputs.repo || github.event.client_payload.repo }}-${{ inputs.feature || github.event.client_payload.feature }}
