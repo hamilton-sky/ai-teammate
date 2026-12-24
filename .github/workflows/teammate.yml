@@ -244,7 +244,8 @@ jobs:
           node-version: ${{ steps.config.outputs.node-version }}
 
       - name: Run the target's setup command
-        if: steps.config.outputs.setup != ''
+        # The plan step only reads code and writes one file, so it needs no setup.
+        if: steps.config.outputs.setup != '' && steps.branch.outputs.step == 'build'
         env:
           SETUP: ${{ steps.config.outputs.setup }}
           # Outside this user's home, so the agent's user can use the browsers too.

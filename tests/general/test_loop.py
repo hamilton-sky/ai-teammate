@@ -44,6 +44,8 @@ if s.get("plant"):  # an agent that leaves traps in its .git for the loop's git
                        ("url./nonexistent/evil.git.insteadOf", "https://github.com/"),
                        ("core.sshCommand", "env > '%s-ssh'" % marker)):
         subprocess.run(["git", "config", key, value], check=True)
+for words in s.get("book", []):
+    subprocess.run(["skywrights", *words.split()], check=True, capture_output=True)
 error = s.get("claude_error", False)
 print(json.dumps({"subtype": "error_during_execution" if error else "success", "is_error": error, "num_turns": 1}))
 sys.exit(s.get("claude_exit", 0))
@@ -106,7 +108,9 @@ s = json.loads((d / "scenario.json").read_text())
 log = d / "skywrights.jsonl"
 with log.open("a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "env": dict(os.environ)}) + "\n")
-n = sum(1 for _ in log.open())
+if sys.argv[1:2] != ["check"]:
+    print("synthetic book page"); sys.exit(0)
+n = sum(1 for line in log.open() if json.loads(line)["args"][:1] == ["check"])
 codes = s.get("check", [0])
 print("synthetic check answer")
 sys.exit(codes[min(n, len(codes)) - 1])
@@ -398,6 +402,28 @@ class Check(unittest.TestCase):
         done = loop.run(CHECKS='["CI"]', HAS_JOB="true")
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(loop.outputs().get("result"), "pending")
+
+
+class Book(unittest.TestCase):
+    def test_the_pages_the_agent_opened_are_in_the_log(self):
+        loop = Loop(self, runs=[green()], book=["book", "get plan", "get review/security", "search stored data"])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Book: book;get plan;get review/security;search stored data", done.stdout)
+
+    def test_odd_lines_written_by_the_agent_are_not_printed(self):
+        loop = Loop(self, runs=[green()], book=["get plan"])
+        (loop.dir / "agent-out").mkdir()
+        (loop.dir / "agent-out" / "book.log").write_text("get $(secret)\nsearch " + "x" * 200 + "\n")
+        done = loop.run(CHECKS='["CI"]')
+        self.assertIn("Book: get plan", done.stdout)
+        self.assertNotIn("secret", done.stdout)
+        self.assertNotIn("x" * 100, done.stdout)
+
+    def test_no_calls_says_so(self):
+        loop = Loop(self, runs=[green()])
+        done = loop.run(CHECKS='["CI"]')
+        self.assertIn("Book: no calls", done.stdout)
 
 
 class Isolation(unittest.TestCase):
